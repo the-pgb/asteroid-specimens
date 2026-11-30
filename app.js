@@ -160,10 +160,14 @@ function drawOrbit() {
   const P = p => [cx + p[0] * s, cy - (p[1] * cT + p[2] * sT) * s];
   const path = (obj, split) => { let up = '', dn = '', pu = null; for (let k = 0; k <= 360; k++) { const p = pt(obj, k / 360 * 2 * Math.PI), q = P(p), u = !split || p[2] >= 0, c = q[0].toFixed(1) + ' ' + q[1].toFixed(1); if (u) up += (pu === true ? 'L' : 'M') + c; else dn += (pu === false ? 'L' : 'M') + c; pu = u; } return { up, dn }; };
   let out = `<circle cx="${cx}" cy="${cy}" r="5" class="sun"/><text x="${cx + 9}" y="${cy - 8}" class="ol dim">Sun</text>`;
+  let earthMark = '';
   for (const pl of PLANETS) {
     const isE = pl === EARTH, pp = path(pl, false), q = P(posAt(pl, orbitT));
-    out += `<path d="${pp.up}" class="${isE ? 'eo' : 'po'}"/>`;
-    if (q[0] > -50 && q[0] < W + 50 && q[1] > -50 && q[1] < H + 50) out += `<circle cx="${q[0]}" cy="${q[1]}" r="${isE ? 4 : 2.5}" class="${isE ? 'earth' : 'pl'}"/><text x="${q[0] + 7}" y="${q[1] - 7}" class="ol ${isE ? '' : 'dim'}">${pl.name}</text>`;
+    if (isE) { earthMark = `<circle cx="${q[0]}" cy="${q[1]}" r="10" class="here"/>` + (reduce ? '' : `<circle cx="${q[0]}" cy="${q[1]}" r="6" class="pulse"><animate attributeName="r" from="6" to="22" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" from=".7" to="0" dur="2.4s" repeatCount="indefinite"/></circle>`)
+        + `<circle cx="${q[0]}" cy="${q[1]}" r="4.5" class="earth"/><text x="${q[0] - 15}" y="${q[1] + 20}" text-anchor="end" class="ol here-l">Earth</text><text x="${q[0] - 15}" y="${q[1] + 34}" text-anchor="end" class="ol here-s">you are here</text>`;
+      out += `<path d="${pp.up}" class="eoh"/><path d="${pp.up}" class="eo"/>`; continue; }
+    out += `<path d="${pp.up}" class="po"/>`;
+    if (q[0] > -50 && q[0] < W + 50 && q[1] > -50 && q[1] < H + 50) out += `<circle cx="${q[0]}" cy="${q[1]}" r="2.5" class="pl"/><text x="${q[0] + 7}" y="${q[1] - 7}" class="ol dim">${pl.name}</text>`;
   }
   const ao = path(o, true), A = P(posAt(o, orbitT));
   out += `<path d="${ao.dn}" class="ad"/><path d="${ao.up}" class="au"/>`;
@@ -173,11 +177,13 @@ function drawOrbit() {
       <text x="${right ? a2[0] - 10 : a2[0] + 10}" y="${a2[1] + 18}" text-anchor="${right ? 'end' : 'start'}" class="ol">Closest approach · ${esc(fmtDate(it.approachEpoch))}</text>`;
   }
   const right = A[0] + 12 + it.name.length * 7.5 > W;
+  out += earthMark;
   out += `<circle cx="${A[0]}" cy="${A[1]}" r="4" class="ast"/><text x="${right ? A[0] - 9 : A[0] + 9}" y="${A[1] - 9}" text-anchor="${right ? 'end' : 'start'}" class="ol b">${esc(it.name)}</text>`;
   out += `<text x="${W - 20}" y="28" text-anchor="end" class="ol big">${esc(fmtDate(orbitT))}</text>
     ${W > 640 ? '<text x="20" y="28" class="ol dim">Orbit · drag to pan, scroll or pinch to zoom</text>' : ''}
     <g class="legend" transform="translate(20 ${H - barH - 16})"><line x1="0" y1="0" x2="22" y2="0" class="au"/><text x="30" y="4" class="ol dim">above Earth’s orbital plane</text>
-    <line x1="250" y1="0" x2="272" y2="0" class="ad"/><text x="280" y="4" class="ol dim">below</text></g>`;
+    <line x1="250" y1="0" x2="272" y2="0" class="ad"/><text x="280" y="4" class="ol dim">below</text>
+    <line x1="350" y1="0" x2="372" y2="0" class="eo"/><text x="380" y="4" class="ol dim">Earth’s orbit</text></g>`;
   svg.innerHTML = out;
 }
 // pan and zoom
@@ -209,6 +215,14 @@ $('zin').addEventListener('click', () => zoomAt(1.5, orPane.clientWidth / 2, (or
 $('zout').addEventListener('click', () => zoomAt(1 / 1.5, orPane.clientWidth / 2, (orPane.clientHeight - 64) / 2));
 $('fit').addEventListener('click', () => { resetView(); drawOrbit(); });
 function updateOrbitBar() { const it = current(); $('closest').disabled = !(it && it.approachEpoch); }
+
+// ---------- transmission glitch ----------
+// Occasional short jolt on the specimen pane, like a weak broadcast signal.
+function glitch() {
+  if (!reduce) { spPane.classList.add('glitch'); setTimeout(() => spPane.classList.remove('glitch'), 140 + Math.random() * 160); }
+  setTimeout(glitch, 2500 + Math.random() * 6000);
+}
+setTimeout(glitch, 3000);
 
 // ---------- grain, layout, loop ----------
 const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gx = gc.getContext('2d'), gi = gx.createImageData(256, 256);

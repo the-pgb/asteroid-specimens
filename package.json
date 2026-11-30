@@ -1,0 +1,6 @@
+{
+  "name": "asteroid-specimens",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" }
+}

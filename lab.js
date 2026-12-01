@@ -205,12 +205,12 @@ const risk = {
 
 // ---------- 8. space weather tape ----------
 const tape = {
-  id: 'tape', title: 'Space weather tape', sub: 'The solar wind reaching Earth over the last three days, as a paper trace.',
+  id: 'tape', title: 'Space weather tape', sub: 'The solar wind reaching Earth over the last day, as a paper trace.',
   src: 'NOAA Space Weather Prediction Center', load: () => getJSON('/api/lab/weather'),
   draw(cv, d) {
-    const { g, W, H } = setup(cv), L = 16, R = W - 70, t1 = Date.now(), t0 = t1 - 3 * 864e5;
+    const all = [...d.plasma, ...d.mag].map(r => r[0]), { g, W, H } = setup(cv), L = 16, R = W - 70, t1 = Math.max(...all), t0 = Math.min(...all), span = (t1 - t0) / 36e5;
     g.fillStyle = '#121212'; g.fillRect(L, 36, R - L, H - 90);
-    for (let h = 0; h <= 72; h += 6) { const x = L + h / 72 * (R - L); g.strokeStyle = h % 24 ? '#1b1b1b' : '#2c2c2c'; g.beginPath(); g.moveTo(x, 36); g.lineTo(x, H - 54); g.stroke(); }
+    for (let h = 0; h <= span; h += 1) { const x = L + h / span * (R - L); g.strokeStyle = h % 6 ? '#1b1b1b' : '#2c2c2c'; g.beginPath(); g.moveTo(x, 36); g.lineTo(x, H - 54); g.stroke(); }
     const lanes = [['Solar wind speed', 'km/s', d.plasma, 1], ['Density', 'p/cm³', d.plasma, 2], ['Magnetic field Bz', 'nT', d.mag, 1]];
     const laneH = (H - 90) / 3;
     lanes.forEach(([lab, unit, rows, k], i) => {
@@ -221,7 +221,7 @@ const tape = {
       text(g, lab, L + 8, top + 2, { size: 10, color: '#8b8b8b' });
       text(g, `${vals[vals.length - 1].toFixed(k === 2 ? 1 : 0)} ${unit}`, R + 8, bot - (vals[vals.length - 1] - lo) / ((hi - lo) || 1) * (bot - top) + 4, { size: 10, color: '#e6e6e6' });
     });
-    for (let dd = 0; dd <= 3; dd++) text(g, dd === 3 ? 'now' : `−${3 - dd}d`, L + dd / 3 * (R - L), H - 36, { size: 10, align: 'center', color: '#6f6f6f' });
+    for (let h = 0; h <= span; h += 6) text(g, h + 6 > span ? 'latest' : `−${Math.round(span - h)}h`, L + h / span * (R - L), H - 36, { size: 10, align: 'center', color: '#6f6f6f' });
     text(g, 'Real-time readings from spacecraft upstream of Earth · each line scaled to its own range', 16, H - 14, { size: 10, color: '#6f6f6f' });
     grainPass(g, W, H);
   },

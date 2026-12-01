@@ -62,6 +62,22 @@ button.sq{width:44px;font-size:16px}
 .bar label{display:flex;align-items:center;gap:10px;color:var(--dim);flex:1 1 220px}
 .bar input{flex:1;accent-color:#ddd;height:36px}
 .bar .zoom{display:flex}.bar .zoom .b+.b{margin-left:-1px}
+.modes{display:flex;gap:14px;align-items:baseline;pointer-events:auto}
+.modes .here{color:#eee}.lnk{font:inherit;color:var(--dim);background:none;border:0;border-bottom:1px solid #555;padding:0;cursor:pointer;min-height:24px}
+.lnk:hover{color:#eee}
+#lab{position:fixed;inset:0;overflow-y:auto;background:#0a0a0a;z-index:20;padding:22px clamp(16px,3vw,40px) 48px}
+.lab-head{display:flex;align-items:baseline;gap:24px;flex-wrap:wrap;margin-bottom:20px}.lab-head p{margin:0;color:var(--dim)}
+.lab-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,520px),1fr));gap:22px}
+.lab-card{margin:0;border:1px solid #222;background:#0b0b0b;display:flex;flex-direction:column}
+.lab-stage{position:relative;aspect-ratio:1/1;overflow:hidden;background:#0b0b0b}
+.lab-stage canvas,.lab-stage img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.lab-stage img{object-fit:contain;filter:grayscale(1) contrast(1.15) brightness(.95);background:#000}
+.lab-scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,.3) 0 1px,transparent 1px 3px)}
+.lab-card figcaption{padding:12px 14px 14px;border-top:1px solid #1d1d1d;display:grid;gap:4px;position:relative}
+.lab-card h2{font:inherit;font-weight:500;font-size:14px;color:#eee;margin:0}
+.lab-card p{margin:0;color:var(--dim);font-size:12px;max-width:60ch}
+.lab-meta{color:var(--faint);font-size:11px}
+.lab-dl{justify-self:start;margin-top:6px}
 @media (max-width:899px){
   body{display:flex;flex-direction:column;height:auto;overflow:auto}
   #left{display:contents}
@@ -77,7 +93,7 @@ button.sq{width:44px;font-size:16px}
     <div class="floor"></div>
     <canvas id="gl" aria-label="Rendered asteroid. Drag to rotate."></canvas>
     <div class="vig"></div><div class="scan"></div><div class="grain"></div>
-    <div class="label">Asteroid specimens<span class="s" id="spLabel"></span></div>
+    <div class="label"><nav class="modes" aria-label="Views"><span class="here">Specimens</span><button type="button" class="lnk" id="toLab">Lab</button></nav><span class="s" id="spLabel"></span></div>
     <div class="hint">Drag to rotate</div>
   </section>
   <section id="info" aria-label="Details"></section>
@@ -92,6 +108,13 @@ button.sq{width:44px;font-size:16px}
     <button class="b" id="closest" type="button">Closest</button>
     <div class="zoom"><button class="b sq" id="zout" type="button" aria-label="Zoom out">−</button><button class="b sq" id="zin" type="button" aria-label="Zoom in">+</button><button class="b" id="fit" type="button">Fit</button></div>
   </div>
+</section>
+<section id="lab" hidden aria-label="Lab">
+  <header class="lab-head">
+    <nav class="modes" aria-label="Views"><button type="button" class="lnk" id="toSpec">Specimens</button><span class="here">Lab</span></nav>
+    <p>Data graphics drawn live from NASA, JPL and NOAA feeds.</p>
+  </header>
+  <div class="lab-grid"></div>
 </section>
 <script type="module" src="./app.js"></script>
 </body></html>

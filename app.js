@@ -224,6 +224,15 @@ function glitch() {
 }
 setTimeout(glitch, 3000);
 
+// ---------- lab ----------
+const labRoot = $('lab');
+let labMod = null;
+async function showLab() { labMod = labMod || await import('./lab.js'); labMod.openLab(labRoot); history.replaceState(null, '', '#lab'); }
+function showSpecimens() { if (labMod) labMod.closeLab(labRoot); history.replaceState(null, '', location.pathname); }
+$('toLab').addEventListener('click', showLab);
+$('toSpec').addEventListener('click', showSpecimens);
+if (location.hash === '#lab') showLab();
+
 // ---------- grain, layout, loop ----------
 const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gx = gc.getContext('2d'), gi = gx.createImageData(256, 256);
 for (let i = 0; i < gi.data.length; i += 4) { const v = Math.random() * 255; gi.data[i] = gi.data[i + 1] = gi.data[i + 2] = v; gi.data[i + 3] = 255; } gx.putImageData(gi, 0, 0);

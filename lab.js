@@ -221,7 +221,8 @@ const tape = {
       text(g, lab, L + 8, top + 2, { size: 10, color: '#8b8b8b' });
       text(g, `${vals[vals.length - 1].toFixed(k === 2 ? 1 : 0)} ${unit}`, R + 8, bot - (vals[vals.length - 1] - lo) / ((hi - lo) || 1) * (bot - top) + 4, { size: 10, color: '#e6e6e6' });
     });
-    for (let h = 0; h <= span; h += 6) text(g, h + 6 > span ? 'latest' : `−${Math.round(span - h)}h`, L + h / span * (R - L), H - 36, { size: 10, align: 'center', color: '#6f6f6f' });
+    for (let h = 0; h < span - 3; h += 6) text(g, `−${Math.round(span - h)}h`, L + h / span * (R - L), H - 36, { size: 10, align: 'center', color: '#6f6f6f' });
+    text(g, 'latest', R, H - 36, { size: 10, align: 'center', color: '#e6e6e6' });
     text(g, 'Real-time readings from spacecraft upstream of Earth · each line scaled to its own range', 16, H - 14, { size: 10, color: '#6f6f6f' });
     grainPass(g, W, H);
   },

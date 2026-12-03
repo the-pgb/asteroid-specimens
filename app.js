@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeRockKit } from './rock.js';
+import { createOrbit } from './orbit.js';
 
 const { TYPES, buildGeometry, makeMat, fnv, mulberry32 } = makeRockKit(THREE, mergeVertices);
 const $ = id => document.getElementById(id);
+const D2R = Math.PI / 180;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- data ----------
@@ -120,99 +122,30 @@ const endDrag = () => { dragging = false; };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
 // ---------- orbit pane ----------
-// Keplerian elements, ecliptic J2000. Planets from JPL "Approximate Positions of the Planets", Table 1 (1800 AD to 2050 AD).
-const D2R = Math.PI / 180, JD = ms => ms / 864e5 + 2440587.5;
-const planet = (name, a, e, I, L, peri, node, Lrate) => ({ name, a, e, i: I, om: node, w: peri - node, ma: L - peri, epoch: 2451545, n: Lrate / 36525 });
-const PLANETS = [
-  planet('Mercury', .38709927, .20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593, 149472.67411175),
-  planet('Venus', .72333566, .00677672, 3.39467605, 181.9790995, 131.60246718, 76.67984255, 58517.81538729),
-  planet('Earth', 1.00000261, .01671123, -.00001531, 100.46457166, 102.93768193, 0, 35999.37244981),
-  planet('Mars', 1.52371034, .0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891, 19140.30268499),
-  planet('Jupiter', 5.202887, .04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909, 3034.74612775),
-];
-const EARTH = PLANETS[2];
 const orbits = new Map();
-function kepler(M, e) { let E = e < .8 ? M : Math.PI; for (let k = 0; k < 40; k++) { const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= d; if (Math.abs(d) < 1e-10) break; } return E; }
-function pt(o, E) {
-  const xp = o.a * (Math.cos(E) - o.e), yp = o.a * Math.sqrt(1 - o.e * o.e) * Math.sin(E);
-  const O = o.om * D2R, w = o.w * D2R, i = o.i * D2R, cO = Math.cos(O), sO = Math.sin(O), cw = Math.cos(w), sw = Math.sin(w), ci = Math.cos(i), si = Math.sin(i);
-  return [xp * (cO * cw - sO * sw * ci) - yp * (cO * sw + sO * cw * ci), xp * (sO * cw + cO * sw * ci) - yp * (sO * sw - cO * cw * ci), xp * sw * si + yp * cw * si];
-}
-const posAt = (o, ms) => pt(o, kepler(((o.ma + o.n * (JD(ms) - o.epoch)) % 360) * D2R, o.e));
 async function loadOrbit(it) {
-  if (orbits.has(it.id)) return; orbits.set(it.id, 'loading');
+  if (orbits.has(it.id)) return; orbits.set(it.id, 'loading'); orbit.invalidate();
   try { const r = await fetch('/api/orbit?id=' + encodeURIComponent(it.id)); const j = await r.json(); if (!r.ok || !j.orbit) throw new Error(j.error || 'No orbit'); orbits.set(it.id, j.orbit); }
   catch (e) { orbits.set(it.id, { error: e.message || 'Could not load orbit' }); }
-  if (current() && current().id === it.id) { resetView(); render(); }
+  if (current() && current().id === it.id) { orbit.resetView(); render(); }
 }
-const svg = $('orbitSvg'), orPane = $('orbit');
-const view = { z: 1, x: 0, y: 0 };   // zoom and pan in screen pixels
-let orbitT = Date.now(), playing = false;
-function resetView() { view.z = 1; view.x = 0; view.y = 0; }
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function drawOrbit() {
-  const it = current(), W = orPane.clientWidth, H = orPane.clientHeight; if (!W) return;
-  const o = it && orbits.get(it.id);
-  if (!it || !o || o === 'loading' || o.error) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" class="ol">${o && o.error ? esc(o.error) : 'Loading orbit…'}</text>`; return; }
-  const T = 1.0, cT = Math.cos(T), sT = Math.sin(T), barH = document.querySelector('.bar').offsetHeight || 64;
-  const R = Math.max(o.ad || o.a * (1 + o.e), 1.15) * 1.08, base = Math.min(W * .46, (H - barH - 40) * .5 / cT) / R, s = base * view.z;
-  const cx = W / 2 + view.x, cy = (H - barH) / 2 + 10 + view.y;
-  const P = p => [cx + p[0] * s, cy - (p[1] * cT + p[2] * sT) * s];
-  const path = (obj, split) => { let up = '', dn = '', pu = null; for (let k = 0; k <= 360; k++) { const p = pt(obj, k / 360 * 2 * Math.PI), q = P(p), u = !split || p[2] >= 0, c = q[0].toFixed(1) + ' ' + q[1].toFixed(1); if (u) up += (pu === true ? 'L' : 'M') + c; else dn += (pu === false ? 'L' : 'M') + c; pu = u; } return { up, dn }; };
-  let out = `<circle cx="${cx}" cy="${cy}" r="5" class="sun"/><text x="${cx + 9}" y="${cy - 8}" class="ol dim">Sun</text>`;
-  let earthMark = '';
-  for (const pl of PLANETS) {
-    const isE = pl === EARTH, pp = path(pl, false), q = P(posAt(pl, orbitT));
-    if (isE) { earthMark = `<circle cx="${q[0]}" cy="${q[1]}" r="10" class="here"/>` + (reduce ? '' : `<circle cx="${q[0]}" cy="${q[1]}" r="6" class="pulse"><animate attributeName="r" from="6" to="22" dur="2.4s" repeatCount="indefinite"/><animate attributeName="opacity" from=".7" to="0" dur="2.4s" repeatCount="indefinite"/></circle>`)
-        + `<circle cx="${q[0]}" cy="${q[1]}" r="4.5" class="earth"/><text x="${q[0] - 15}" y="${q[1] + 20}" text-anchor="end" class="ol here-l">Earth</text><text x="${q[0] - 15}" y="${q[1] + 34}" text-anchor="end" class="ol here-s">you are here</text>`;
-      out += `<path d="${pp.up}" class="eoh"/><path d="${pp.up}" class="eo"/>`; continue; }
-    out += `<path d="${pp.up}" class="po"/>`;
-    if (q[0] > -50 && q[0] < W + 50 && q[1] > -50 && q[1] < H + 50) out += `<circle cx="${q[0]}" cy="${q[1]}" r="2.5" class="pl"/><text x="${q[0] + 7}" y="${q[1] - 7}" class="ol dim">${pl.name}</text>`;
-  }
-  const ao = path(o, true), A = P(posAt(o, orbitT));
-  out += `<path d="${ao.dn}" class="ad"/><path d="${ao.up}" class="au"/>`;
-  if (it.approachEpoch) {
-    const e2 = P(posAt(EARTH, it.approachEpoch)), a2 = P(posAt(o, it.approachEpoch)), right = a2[0] + 270 > W;
-    out += `<line x1="${e2[0]}" y1="${e2[1]}" x2="${a2[0]}" y2="${a2[1]}" class="ca"/><circle cx="${a2[0]}" cy="${a2[1]}" r="6" class="ring"/>
-      <text x="${right ? a2[0] - 10 : a2[0] + 10}" y="${a2[1] + 18}" text-anchor="${right ? 'end' : 'start'}" class="ol">Closest approach · ${esc(fmtDate(it.approachEpoch))}</text>`;
-  }
-  const right = A[0] + 12 + it.name.length * 7.5 > W;
-  out += earthMark;
-  out += `<circle cx="${A[0]}" cy="${A[1]}" r="4" class="ast"/><text x="${right ? A[0] - 9 : A[0] + 9}" y="${A[1] - 9}" text-anchor="${right ? 'end' : 'start'}" class="ol b">${esc(it.name)}</text>`;
-  out += `<text x="${W - 20}" y="28" text-anchor="end" class="ol big">${esc(fmtDate(orbitT))}</text>
-    ${W > 640 ? '<text x="20" y="28" class="ol dim">Orbit · drag to pan, scroll or pinch to zoom</text>' : ''}
-    <g class="legend" transform="translate(20 ${H - barH - 16})"><line x1="0" y1="0" x2="22" y2="0" class="au"/><text x="30" y="4" class="ol dim">above Earth’s orbital plane</text>
-    <line x1="250" y1="0" x2="272" y2="0" class="ad"/><text x="280" y="4" class="ol dim">below</text>
-    <line x1="350" y1="0" x2="372" y2="0" class="eo"/><text x="380" y="4" class="ol dim">Earth’s orbit</text></g>`;
-  svg.innerHTML = out;
-}
-// pan and zoom
-const ptrs = new Map(); let pinch = null;
-function zoomAt(f, sx, sy) { const W = orPane.clientWidth, H = orPane.clientHeight, cx = W / 2 + view.x, cy = (H - (document.querySelector('.bar').offsetHeight || 64)) / 2 + 10 + view.y, nz = Math.min(60, Math.max(.25, view.z * f)), k = nz / view.z;
-  view.x += (sx - cx) * (1 - k); view.y += (sy - cy) * (1 - k); view.z = nz; drawOrbit(); }
-svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-svg.addEventListener('pointerdown', e => { svg.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; } });
-svg.addEventListener('pointermove', e => {
-  if (!ptrs.has(e.pointerId)) return; const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-  if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), r = svg.getBoundingClientRect();
-    zoomAt(d / pinch.d, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); pinch.d = d; return; }
-  view.x += e.clientX - prev[0]; view.y += e.clientY - prev[1]; drawOrbit();
-});
-const endP = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; };
-svg.addEventListener('pointerup', endP); svg.addEventListener('pointercancel', endP);
-svg.addEventListener('dblclick', () => { resetView(); drawOrbit(); });
+const orPane = $('orbit');
+const orbit = createOrbit({ pane: orPane, canvas: $('orbitCv'), bar: orPane.querySelector('.bar'), reduce, getItem: () => current(), getOrbit: it => orbits.get(it.id), fmtDate });
+const drawOrbit = () => orbit.invalidate();
+const resetView = () => orbit.resetView();
+let playing = false;
+const zoomAt = (f, x, y) => orbit.zoomAt(f, x, y);
 // time bar
 const base = Date.now(), slider = $('date');
-function setTime(ms) { orbitT = ms; slider.value = Math.round((ms - base) / 864e5); drawOrbit(); }
-slider.addEventListener('input', () => { orbitT = base + (+slider.value) * 864e5; setPlay(false); drawOrbit(); });
+function setTime(ms) { orbit.setTime(ms); slider.value = Math.round((ms - base) / 864e5); }
+slider.addEventListener('input', () => { orbit.setTime(base + (+slider.value) * 864e5); setPlay(false); });
 const playB = $('play');
 function setPlay(v) { playing = v; playB.textContent = v ? 'Pause' : 'Play'; }
 playB.addEventListener('click', () => setPlay(!playing));
 $('today').addEventListener('click', () => setTime(Date.now()));
 $('closest').addEventListener('click', () => { const it = current(); if (it && it.approachEpoch) setTime(it.approachEpoch); });
-$('zin').addEventListener('click', () => zoomAt(1.5, orPane.clientWidth / 2, (orPane.clientHeight - 64) / 2));
-$('zout').addEventListener('click', () => zoomAt(1 / 1.5, orPane.clientWidth / 2, (orPane.clientHeight - 64) / 2));
+$('zin').addEventListener('click', () => zoomAt(1.5, ...orbit.center()));
+$('zout').addEventListener('click', () => zoomAt(1 / 1.5, ...orbit.center()));
 $('fit').addEventListener('click', () => { resetView(); drawOrbit(); });
 function updateOrbitBar() { const it = current(); $('closest').disabled = !(it && it.approachEpoch); }
 
@@ -237,7 +170,7 @@ if (location.hash === '#lab') showLab();
 const gc = document.createElement('canvas'); gc.width = gc.height = 256; const gx = gc.getContext('2d'), gi = gx.createImageData(256, 256);
 for (let i = 0; i < gi.data.length; i += 4) { const v = Math.random() * 255; gi.data[i] = gi.data[i + 1] = gi.data[i + 2] = v; gi.data[i + 3] = 255; } gx.putImageData(gi, 0, 0);
 const grains = document.querySelectorAll('.grain'); grains.forEach(g => g.style.backgroundImage = `url(${gc.toDataURL()})`);
-new ResizeObserver(() => { layoutRock(); drawOrbit(); }).observe(document.body);
+new ResizeObserver(() => layoutRock()).observe(document.body);
 const clock = new THREE.Clock(); let gt = 0;
 function frame() {
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime; gt += dt;
@@ -249,9 +182,9 @@ function frame() {
     rock.updateMatrixWorld(true); rock.material.userData.U.uRot.value.setFromMatrix4(rock.matrixWorld);
   }
   renderer.render(scene, cam);
-  if (playing) { orbitT += dt * 30 * 864e5; slider.value = Math.round((orbitT - base) / 864e5); drawOrbit(); }
+  if (playing) { const t2 = orbit.getTime() + dt * 30 * 864e5; orbit.setTime(t2); slider.value = Math.round((t2 - base) / 864e5); }
   requestAnimationFrame(frame);
 }
 render(); load('week'); frame();
 window.__ready = true;
-window.__test = { next: () => go(1), tab: t => { state.tab = t; load(t); render(); }, zoom: f => zoomAt(f, orPane.clientWidth / 2, orPane.clientHeight / 2) };
+window.__test = { next: () => go(1), tab: t => { state.tab = t; load(t); render(); }, zoom: f => zoomAt(f, ...orbit.center()), flare: () => orbit.flareNow() };

@@ -1,4 +1,4 @@
-# Asteroid specimens
+# Downlink
 
 This week's asteroid close approaches, plus a shelf of notable asteroids, each shown as a lit specimen.
 

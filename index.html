@@ -2,8 +2,8 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Asteroid specimens</title>
-<meta name="description" content="This week's asteroid close approaches and a shelf of notable asteroids: each one lit like a museum specimen, with its orbit round the Sun.">
+<title>Downlink · asteroids passing Earth</title>
+<meta name="description" content="Downlink: this week's asteroid close approaches and notable asteroids from NASA and JPL data, shown like an early live transmission, with each orbit round the Sun.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
@@ -48,22 +48,16 @@ button.sq{width:44px;font-size:16px}
 .count{color:var(--dim);margin-left:auto}
 .note{color:var(--faint);font-size:11px}
 :focus-visible{outline:1px solid #ddd;outline-offset:2px}
-#orbit{background:radial-gradient(120% 90% at 50% 45%,#161616,#070707 75%)}
-#orbitSvg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-#orbitSvg:active{cursor:grabbing}
-#orbitSvg .ol{fill:#bdbdbd;font:12px "IBM Plex Mono",ui-monospace,monospace}
-#orbitSvg .ol.b{fill:#fff}#orbitSvg .ol.dim{fill:#6f6f6f}#orbitSvg .ol.big{font-size:14px;fill:#e6e6e6}
-#orbitSvg .eo{fill:none;stroke:#a6a6a6;stroke-width:2.6}#orbitSvg .eoh{fill:none;stroke:#fff;stroke-width:10;opacity:.06}#orbitSvg .po{fill:none;stroke:#363636;stroke-width:1}
-#orbitSvg .au{fill:none;stroke:#fff;stroke-width:1.1}#orbitSvg .ad{fill:none;stroke:#8a8a8a;stroke-width:1;stroke-dasharray:3 4}
-#orbitSvg .ca{stroke:#cfcfcf;stroke-dasharray:2 3}#orbitSvg .ring{fill:none;stroke:#fff}
-#orbitSvg .sun{fill:#f2f2f2}#orbitSvg .earth{fill:#fff}#orbitSvg .here{fill:none;stroke:#fff;stroke-width:1}#orbitSvg .pulse{fill:none;stroke:#fff;stroke-width:1}
-#orbitSvg .here-l{fill:#fff;font-size:13px;font-weight:500}#orbitSvg .here-s{fill:#9a9a9a;font-size:11px}#orbitSvg .pl{fill:#555}#orbitSvg .ast{fill:#fff}
+#orbit{background:#0d0f0d}
+#orbitCv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+#orbitCv:active{cursor:grabbing}
+#orbit .scan{opacity:.75}
 .bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 18px max(12px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(5,5,5,.9) 35%)}
 .bar label{display:flex;align-items:center;gap:10px;color:var(--dim);flex:1 1 220px}
 .bar input{flex:1;accent-color:#ddd;height:36px}
 .bar .zoom{display:flex}.bar .zoom .b+.b{margin-left:-1px}
 .modes{display:flex;gap:14px;align-items:baseline;pointer-events:auto}
-.modes .here{color:#eee}.lnk{font:inherit;color:var(--dim);background:none;border:0;border-bottom:1px solid #555;padding:0;cursor:pointer;min-height:24px}
+.modes .here{color:#eee}.modes .brand{color:#fff;font-weight:500;letter-spacing:.08em;text-transform:uppercase;margin-right:6px}.lnk{font:inherit;color:var(--dim);background:none;border:0;border-bottom:1px solid #555;padding:0;cursor:pointer;min-height:24px}
 .lnk:hover{color:#eee}
 #lab{position:fixed;inset:0;overflow-y:auto;background:#0a0a0a;z-index:20;padding:22px clamp(16px,3vw,40px) 48px}
 .lab-head{display:flex;align-items:baseline;gap:24px;flex-wrap:wrap;margin-bottom:20px}.lab-head p{margin:0;color:var(--dim)}
@@ -93,14 +87,14 @@ button.sq{width:44px;font-size:16px}
     <div class="floor"></div>
     <canvas id="gl" aria-label="Rendered asteroid. Drag to rotate."></canvas>
     <div class="vig"></div><div class="scan"></div><div class="grain"></div>
-    <div class="label"><nav class="modes" aria-label="Views"><span class="here">Specimens</span><button type="button" class="lnk" id="toLab">Lab</button></nav><span class="s" id="spLabel"></span></div>
+    <div class="label"><nav class="modes" aria-label="Views"><span class="brand">Downlink</span><span class="here">Live</span><button type="button" class="lnk" id="toLab">Lab</button></nav><span class="s" id="spLabel"></span></div>
     <div class="hint">Drag to rotate</div>
   </section>
   <section id="info" aria-label="Details"></section>
 </div>
 <section class="pane" id="orbit" aria-label="Orbit">
-  <svg id="orbitSvg" role="img" aria-label="Orbit diagram: the asteroid's path round the Sun with the planets out to Jupiter"></svg>
-  <div class="grain"></div>
+  <canvas id="orbitCv" role="img" aria-label="Orbit diagram: the asteroid's path round the Sun, tilted to show height above and below Earth's orbital plane, with the planets and the main asteroid belt"></canvas>
+  <div class="vig"></div><div class="scan"></div><div class="grain"></div>
   <div class="bar">
     <label>Date <input id="date" type="range" min="-365" max="365" step="1" value="0" aria-label="Date"></label>
     <button class="b" id="play" type="button">Play</button>
@@ -111,7 +105,7 @@ button.sq{width:44px;font-size:16px}
 </section>
 <section id="lab" hidden aria-label="Lab">
   <header class="lab-head">
-    <nav class="modes" aria-label="Views"><button type="button" class="lnk" id="toSpec">Specimens</button><span class="here">Lab</span></nav>
+    <nav class="modes" aria-label="Views"><span class="brand">Downlink</span><button type="button" class="lnk" id="toSpec">Live</button><span class="here">Lab</span></nav>
     <p>Data graphics drawn live from NASA, JPL and NOAA feeds.</p>
   </header>
   <div class="lab-grid"></div>

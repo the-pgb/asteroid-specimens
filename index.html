@@ -56,6 +56,8 @@ button.sq{width:44px;font-size:16px}
 .bar label{display:flex;align-items:center;gap:10px;color:var(--dim);flex:1 1 220px}
 .bar input{flex:1;accent-color:#ddd;height:36px}
 .bar .zoom{display:flex}.bar .zoom .b+.b{margin-left:-1px}
+.bar .cams .b{min-width:64px}
+@media (max-width:599px){.bar .zoom,.bar #today{display:none}.bar{gap:6px;padding-top:8px}}
 .modes{display:flex;gap:14px;align-items:baseline;pointer-events:auto}
 .modes .here{color:#eee}.modes .brand{color:#fff;font-weight:500;letter-spacing:.08em;text-transform:uppercase;margin-right:6px}.lnk{font:inherit;color:var(--dim);background:none;border:0;border-bottom:1px solid #555;padding:0;cursor:pointer;min-height:24px}
 .lnk:hover{color:#eee}
@@ -93,14 +95,16 @@ button.sq{width:44px;font-size:16px}
   <section id="info" aria-label="Details"></section>
 </div>
 <section class="pane" id="orbit" aria-label="Orbit">
-  <canvas id="orbitCv" role="img" aria-label="Orbit diagram: the asteroid's path round the Sun, tilted to show height above and below Earth's orbital plane, with the planets and the main asteroid belt"></canvas>
+  <canvas id="orbitCv" role="img" aria-label="Pass view: the asteroid's track past Earth with the Moon's orbit for scale. Orbit view: its path round the Sun."></canvas>
   <div class="vig"></div><div class="scan"></div><div class="grain"></div>
   <div class="bar">
+    <div class="seg cams"><button class="b on" id="camPass" type="button" aria-pressed="true">Pass</button><button class="b" id="camOrbit" type="button" aria-pressed="false">Orbit</button></div>
     <label>Date <input id="date" type="range" min="-365" max="365" step="1" value="0" aria-label="Date"></label>
     <button class="b" id="play" type="button">Play</button>
     <button class="b" id="today" type="button">Today</button>
     <button class="b" id="closest" type="button">Closest</button>
     <div class="zoom"><button class="b sq" id="zout" type="button" aria-label="Zoom out">−</button><button class="b sq" id="zin" type="button" aria-label="Zoom in">+</button><button class="b" id="fit" type="button">Fit</button></div>
+    <button class="b" id="detail" type="button" aria-pressed="false">Detail</button>
   </div>
 </section>
 <section id="lab" hidden aria-label="Lab">

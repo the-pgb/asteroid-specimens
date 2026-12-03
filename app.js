@@ -67,10 +67,10 @@ function render() {
   if (state.tab === 'week') ctrls.append(seg([['date', 'Soonest'], ['closest', 'Closest'], ['largest', 'Largest'], ['fastest', 'Fastest']], state.sort, k => { state.sort = k; state.idx = 0; render(); }));
   const nav = el('div', 'row'); nav.append(btn('‹', () => go(-1), 'b sq'), btn('›', () => go(1), 'b sq'), el('span', 'count', items.length ? (state.idx + 1) + ' / ' + items.length : ''));
   ctrls.append(nav);
-  const note = el('div', 'note'); note.append('Data: ', link('https://api.nasa.gov/', 'NASA NeoWs'), ', ', link('https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html', 'JPL SBDB'), '. Shapes are generated. Orbits are simplified two-body paths.');
+  const note = el('div', 'note'); note.append('Data: ', link('https://api.nasa.gov/', 'NASA NeoWs'), ', ', link('https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html', 'JPL SBDB'), ', ', link('https://ssd.jpl.nasa.gov/horizons/', 'JPL Horizons'), '. Shapes are generated. Pass tracks are from Horizons; the orbit view is a simplified two-body path.');
   info.replaceChildren(head, body, ctrls, note);
   $('spLabel').textContent = it ? TYPES[typeFor(it)].label : '';
-  if (it && it.id !== shownId) { shownId = it.id; showRock(it); loadOrbit(it); resetView(); if (it.approachEpoch) setTime(it.approachEpoch); }
+  if (it && it.id !== shownId) { shownId = it.id; showRock(it); loadOrbit(it); loadPass(it); resetView(); if (it.approachEpoch) setTime(it.approachEpoch); }
   drawOrbit(); updateOrbitBar();
 }
 function go(d) { const n = list().length; if (!n) return; state.idx = (state.idx + d + n) % n; render(); }
@@ -122,7 +122,14 @@ const endDrag = () => { dragging = false; };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
 // ---------- orbit pane ----------
-const orbits = new Map(), retries = new Map();
+const orbits = new Map(), retries = new Map(), passes = new Map();
+async function loadPass(it) {
+  const had = passes.get(it.id); if (had && !had.error) return; passes.set(it.id, 'loading'); orbit.invalidate();
+  try { const r = await fetch('/api/pass?id=' + encodeURIComponent(it.id) + (it.approachEpoch ? '&t=' + it.approachEpoch : '')); const j = await r.json(); if (!r.ok || (!j.rock && !j.none)) throw new Error(j.error || 'No track'); if (it.missKm) j.missKm = it.missKm; passes.set(it.id, j);
+    if (current() && current().id === it.id && !j.none && !it.approachEpoch) setTime(j.t); }
+  catch (e) { passes.set(it.id, { error: e.message || 'Could not load track' }); }
+  if (current() && current().id === it.id) render();
+}
 async function loadOrbit(it) {
   const had = orbits.get(it.id); if (had && !had.error) return; orbits.set(it.id, 'loading'); orbit.invalidate();
   try { const r = await fetch('/api/orbit?id=' + encodeURIComponent(it.id)); const j = await r.json(); if (!r.ok || !j.orbit) throw new Error(j.error || 'No orbit'); orbits.set(it.id, j.orbit); }
@@ -135,24 +142,28 @@ async function loadOrbit(it) {
   if (current() && current().id === it.id) { orbit.resetView(); render(); }
 }
 const orPane = $('orbit');
-const orbit = createOrbit({ pane: orPane, canvas: $('orbitCv'), bar: orPane.querySelector('.bar'), reduce, getItem: () => current(), getOrbit: it => orbits.get(it.id), fmtDate });
+const orbit = createOrbit({ pane: orPane, canvas: $('orbitCv'), bar: orPane.querySelector('.bar'), reduce, getItem: () => current(), getOrbit: it => orbits.get(it.id), getPass: it => passes.get(it.id), fmtDate });
+function setCam(m) { orbit.setMode(m); $('camPass').classList.toggle('on', m === 'pass'); $('camOrbit').classList.toggle('on', m === 'orbit'); $('camPass').setAttribute('aria-pressed', m === 'pass'); $('camOrbit').setAttribute('aria-pressed', m === 'orbit'); }
+$('camPass').addEventListener('click', () => setCam('pass'));
+$('camOrbit').addEventListener('click', () => setCam('orbit'));
+$('detail').addEventListener('click', () => { const d = !orbit.getDetail(); orbit.setDetail(d); $('detail').classList.toggle('on', d); $('detail').setAttribute('aria-pressed', d); });
 const drawOrbit = () => orbit.invalidate();
 const resetView = () => orbit.resetView();
 let playing = false;
 const zoomAt = (f, x, y) => orbit.zoomAt(f, x, y);
 // time bar
 const base = Date.now(), slider = $('date');
-function setTime(ms) { orbit.setTime(ms); slider.value = Math.round((ms - base) / 864e5); }
+function setTime(ms) { const d = Math.round((ms - base) / 864e5); if (d > +slider.max) slider.max = d + 30; if (d < +slider.min) slider.min = d - 30; orbit.setTime(ms); slider.value = d; }
 slider.addEventListener('input', () => { orbit.setTime(base + (+slider.value) * 864e5); setPlay(false); });
 const playB = $('play');
 function setPlay(v) { playing = v; playB.textContent = v ? 'Pause' : 'Play'; }
 playB.addEventListener('click', () => setPlay(!playing));
 $('today').addEventListener('click', () => setTime(Date.now()));
-$('closest').addEventListener('click', () => { const it = current(); if (it && it.approachEpoch) setTime(it.approachEpoch); });
+$('closest').addEventListener('click', () => { const it = current(), p = it && passes.get(it.id); if (it && it.approachEpoch) setTime(it.approachEpoch); else if (p && p.t) setTime(p.t); });
 $('zin').addEventListener('click', () => zoomAt(1.5, ...orbit.center()));
 $('zout').addEventListener('click', () => zoomAt(1 / 1.5, ...orbit.center()));
 $('fit').addEventListener('click', () => { resetView(); drawOrbit(); });
-function updateOrbitBar() { const it = current(); $('closest').disabled = !(it && it.approachEpoch); }
+function updateOrbitBar() { const it = current(), p = it && passes.get(it.id); $('closest').disabled = !(it && (it.approachEpoch || (p && p.t))); $('camPass').disabled = !!(p && p.none); }
 
 // ---------- transmission glitch ----------
 // Occasional short jolt on the specimen pane, like a weak broadcast signal.

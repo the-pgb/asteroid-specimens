@@ -27,7 +27,7 @@ const FONT = '"IBM Plex Mono", ui-monospace, monospace';
 const ink = a => `rgba(236,240,234,${Math.min(1, a * 1.3 + .1).toFixed(3)})`;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 
-export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtDate }) {
+export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getPass, fmtDate }) {
   const M = canvas.getContext('2d');
   let W = 0, H = 0, dpr = 1, T = Date.now();
   const view = { z: 1, x: 0, y: 0 };
@@ -37,7 +37,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
   const small = document.createElement('canvas'), smallG = small.getContext('2d');
   const mid = document.createElement('canvas'), midG = mid.getContext('2d');
   const tmp = document.createElement('canvas'), tmpG = tmp.getContext('2d');
-  let dust = null, dustT = null, dustXYZ = null, dirty = true, fx = null, raf = 0, waitSince = 0;
+  let dust = null, dustT = null, dustXYZ = null, dirty = true, fx = null, raf = 0, waitSince = 0, mode = 'pass', detail = false;
 
   fetch('/api/lab/dust').then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !Array.isArray(j.items)) return;
@@ -65,15 +65,13 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
   }
 
   // ---------- scene ----------
-  function drawScene(buf, it, o) {
-    const g = buf.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const small = W < 600, boxes = [];
+  function kit(g) {
+    const boxes = [], sm = W < 600;
     const fits = b => b.x >= 4 && b.y >= 4 && b.x + b.w <= W - 4 && b.y + b.h <= H - barH() && !boxes.some(q => b.x < q.x + q.w && b.x + b.w > q.x && b.y < q.y + q.h && b.y + b.h > q.y);
     const text = (s, x, y, a, size = 11, al = 'left', weight = 400) => { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = ink(a); g.textAlign = al; g.fillText(s, x, y); };
-    // place a label near a point, trying four corners, skipping it if nothing fits
+    // place a label near a point, trying corners in order; skipped if nothing fits unless forced
     const label = (lines, px, py, opts = {}) => {
       const gap = opts.gap ?? 9, lh = opts.lh ?? 14;
-      g.font = `400 ${lines[0][2] || 11}px ${FONT}`;
       const w = Math.max(...lines.map(l => { g.font = `${l[3] || 400} ${l[2] || 11}px ${FONT}`; return g.measureText(l[0]).width; })), h = lines.length * lh;
       const cand = opts.order || ['ne', 'se', 'nw', 'sw'];
       const inside = b => b.x >= 4 && b.y >= 4 && b.x + b.w <= W - 4 && b.y + b.h <= H - barH();
@@ -83,31 +81,115 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
       if (!pick) return false;
       boxes.push(pick.b); lines.forEach((l, k) => text(l[0], pick.x, pick.y + lh * (k + .8), l[1], l[2] || 11, 'left', l[3] || 400)); return true;
     };
-    // header and readouts first so they reserve their space
-    if (it) {
-      const nm = it.name || '', sub = [o && o.cls ? o.cls.toUpperCase() : null, it.hazardous ? 'POTENTIALLY HAZARDOUS' : null, it.sentry ? 'ON IMPACT-RISK LIST' : null].filter(Boolean).join(' · ');
-      text(nm, 18, 30, 1, small ? 15 : 17, 'left', 500); boxes.push({ x: 10, y: 10, w: 20 + nm.length * 10, h: 30 });
-      if (sub && !small) { text(sub, 18, 49, .45, 10); boxes.push({ x: 10, y: 38, w: 16 + sub.length * 6.6, h: 16 }); }
+    const header = (it, sub, right2) => {
+      if (it) { const nm = it.name || ''; text(nm, 18, 30, 1, sm ? 15 : 17, 'left', 500); boxes.push({ x: 10, y: 10, w: 20 + nm.length * 10, h: 30 });
+        if (sub && !sm) { text(sub, 18, 49, .45, 10); boxes.push({ x: 10, y: 38, w: 16 + sub.length * 6.6, h: 16 }); } }
+      text(new Date(T).toISOString().slice(0, 16).replace('T', '  ') + ' UTC', W - 18, 30, .85, sm ? 11 : 12, 'right', 500); boxes.push({ x: W - 190, y: 12, w: 182, h: 24 });
+      if (!sm && right2) { text(right2, W - 18, 49, .3, 10, 'right'); boxes.push({ x: W - 18 - right2.length * 6.6, y: 38, w: right2.length * 6.6, h: 16 }); }
+    };
+    return { boxes, fits, text, label, header, sm };
+  }
+  const subLine = (it, o) => [o && o.cls ? o.cls.toUpperCase() : (it && it.orbitClass ? it.orbitClass.toUpperCase() : null),
+    it && it.diameterMinM != null ? Math.round(it.diameterMinM) + '–' + Math.round(it.diameterMaxM) + ' M' : (it && it.diameterKm != null ? it.diameterKm + ' KM' : null),
+    it && (it.hazardous || it.pha) ? 'POTENTIALLY HAZARDOUS' : null, it && it.sentry ? 'ON IMPACT-RISK LIST' : null].filter(Boolean).join(' · ');
+  const nice = n => n.toLocaleString('en-GB', { maximumFractionDigits: 0 });
+
+  // ---------- cam 1: the pass, Earth-centred, in the plane of the flyby ----------
+  const LD = 384400, GEO = 42164;
+  function interp(rows, t0, stepMs, ms) { const f = (ms - t0) / stepMs, i = Math.floor(f); if (i < 0 || i >= rows.length - 1) return null; const a = rows[i], b = rows[i + 1], k = f - i; return a.map((v, j) => v + (b[j] - v) * k); }
+  function passGeom(p) {
+    if (p._g) return p._g;
+    const st = p.stepH * 36e5; let bi = 0, bd = Infinity;
+    p.rock.forEach((r, i) => { const d = Math.hypot(r[0], r[1], r[2]); if (d < bd) { bd = d; bi = i; } });
+    let bt = p.t0 + bi * st;
+    for (let ms = bt - 2 * st; ms <= bt + 2 * st; ms += 6e4) { const r = interp(p.rock, p.t0, st, ms); if (!r) continue; const d = Math.hypot(r[0], r[1], r[2]); if (d < bd) { bd = d; bt = ms; } }
+    // JPL's own close-approach time and distance take precedence over the hourly track
+    if (p.t) bt = p.t;
+    if (p.distAu) bd = p.distAu * 149597870.7; else if (p.missKm) bd = p.missKm;
+    const c = interp(p.rock, p.t0, st, bt) || p.rock[bi], v = Math.hypot(c[3], c[4], c[5]);
+    const e1 = [c[3] / v, c[4] / v, c[5] / v], dot = c[0] * e1[0] + c[1] * e1[1] + c[2] * e1[2], q = [c[0] - dot * e1[0], c[1] - dot * e1[1], c[2] - dot * e1[2]], ql = Math.hypot(...q) || 1, e2 = q.map(x => x / ql);
+    return p._g = { tCA: bt, dCA: bd, vCA: v, e1, e2, st };
+  }
+  function drawPass(g, it, o, p) {
+    const K = kit(g), { text, label, sm } = K;
+    K.header(it, subLine(it, o), 'CAM 1 · PASS · EARTH-CENTRED');
+    if (!it || !p || p === 'loading' || p.error || p.none) {
+      const msg = p && p.none ? 'NO APPROACH WITHIN 0.2 AU BEFORE 2100 · SEE CAM 2' : p && p.error ? 'NO SIGNAL FROM JPL · ' + String(p.error).toUpperCase() : 'ACQUIRING SIGNAL';
+      text(msg, W / 2, (H - barH()) / 2, .6, 12, 'center'); return;
     }
-    text(iso(T), W - 18, 30, .85, small ? 12 : 13, 'right', 500); boxes.push({ x: W - 120, y: 12, w: 112, h: 24 });
-    if (!small) { text('ECLIPTIC J2000 · HEIGHT ×' + ZX, W - 18, 49, .3, 10, 'right'); boxes.push({ x: W - 230, y: 38, w: 222, h: 16 }); }
+    const G = passGeom(p), prj = r => [r[0] * G.e1[0] + r[1] * G.e1[1] + r[2] * G.e1[2], r[0] * G.e2[0] + r[1] * G.e2[1] + r[2] * G.e2[2]];
+    const R = Math.max(G.dCA * 1.8, LD * 1.4), base = Math.min(W * (sm ? .4 : .34), (H - barH() - (sm ? 80 : 130)) * .5) / R, s = base * view.z;
+    const ex = W * (sm ? .36 : .4) + view.x, ey = (H - barH()) / 2 + (sm ? 26 : 34) + view.y;
+    const S = r => { const a = prj(r); return [ex + a[1] * s, ey - a[0] * s]; };
+    // range rings, in Moon distances
+    const ldR = G.dCA / LD, unit = ldR < 2.5 ? .5 : ldR < 8 ? 1 : ldR < 20 ? 5 : ldR < 60 ? 10 : 25;
+    g.lineWidth = 1;
+    for (let r = unit; r * LD * s < Math.hypot(W, H) && r <= Math.max(ldR * 1.5, 1.5); r += unit) { if (Math.abs(r - 1) < 1e-6) continue; g.strokeStyle = ink(.07); g.setLineDash([2, 5]); g.beginPath(); g.arc(ex, ey, r * LD * s, 0, 7); g.stroke(); g.setLineDash([]); }
+    g.strokeStyle = ink(.55); g.lineWidth = 1.3; g.beginPath(); g.arc(ex, ey, LD * s, 0, 7); g.stroke();
+    if (GEO * s > 4) { g.strokeStyle = ink(.3); g.lineWidth = 1; g.beginPath(); g.arc(ex, ey, GEO * s, 0, 7); g.stroke(); }
+    // Earth
+    g.fillStyle = ink(1); g.beginPath(); g.arc(ex, ey, 4.5, 0, 7); g.fill(); g.strokeStyle = ink(.9); g.lineWidth = 1.2; g.beginPath(); g.arc(ex, ey, 11, 0, 7); g.stroke();
+    K.boxes.push({ x: ex - 14, y: ey - 14, w: 28, h: 28 });
+    // Moon, with its path over the window
+    const mst = p.moonStepH * 36e5;
+    g.strokeStyle = ink(.18); g.beginPath(); p.moon.forEach((m, i) => { const q = S(m); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); }); g.stroke();
+    const mNow = interp(p.moon, p.t0, mst, Math.min(Math.max(T, p.t0), p.t0 + mst * (p.moon.length - 1) - 1)), mq = mNow && S(mNow);
+    if (mq) { g.fillStyle = ink(.85); g.beginPath(); g.arc(mq[0], mq[1], 3, 0, 7); g.fill(); K.boxes.push({ x: mq[0] - 5, y: mq[1] - 5, w: 10, h: 10 }); }
+    // track: traversed part brighter, six-hour ticks
+    const pts = p.rock.map(S), nowI = (T - p.t0) / G.st;
+    g.lineWidth = 1; g.strokeStyle = ink(.28); g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.stroke();
+    if (nowI > 0) { g.lineWidth = 1.6; g.strokeStyle = ink(.85); g.beginPath(); for (let i = 0; i <= Math.min(nowI, pts.length - 1); i++) { const q = pts[i]; i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } const nr = interp(p.rock, p.t0, G.st, T); if (nr) { const q = S(nr); g.lineTo(q[0], q[1]); } g.stroke(); }
+    const caQ = S(interp(p.rock, p.t0, G.st, G.tCA)), dir = [pts[Math.min(pts.length - 1, 1)][0] - pts[0][0], pts[Math.min(pts.length - 1, 1)][1] - pts[0][1]], dl = Math.hypot(...dir) || 1, nx = -dir[1] / dl, ny = dir[0] / dl;
+    for (let h = -72; h <= 72; h += 6) { const r = interp(p.rock, p.t0, G.st, G.tCA + h * 36e5); if (!r) continue; const q = S(r), L = h % 24 ? 3 : 7; g.strokeStyle = ink(h % 24 ? .35 : .7); g.lineWidth = 1; g.beginPath(); g.moveTo(q[0] - nx * L, q[1] - ny * L); g.lineTo(q[0] + nx * L, q[1] + ny * L); g.stroke(); }
+    // closest approach
+    g.strokeStyle = ink(.45); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(ex, ey); g.lineTo(caQ[0], caQ[1]); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = ink(.9); g.beginPath(); g.arc(caQ[0], caQ[1], 7, 0, 7); g.stroke(); K.boxes.push({ x: caQ[0] - 8, y: caQ[1] - 8, w: 16, h: 16 });
+    // rock at the chosen time
+    const nr = interp(p.rock, p.t0, G.st, T); let nq = null;
+    if (nr) { nq = S(nr); g.fillStyle = ink(1); g.beginPath(); g.arc(nq[0], nq[1], 4, 0, 7); g.fill(); g.strokeStyle = ink(.9); g.beginPath(); g.arc(nq[0], nq[1], 10, 0, 7); g.stroke(); K.boxes.push({ x: nq[0] - 11, y: nq[1] - 11, w: 22, h: 22 }); }
+    // labels in priority order
+    label([['Earth', 1, sm ? 13 : 14, 500]], ex, ey, { gap: 14, order: ['sw', 'nw', 'se', 'ne'], force: true });
+    const caT = new Date(G.tCA).toISOString().slice(0, 16).replace('T', ' ');
+    label([['CLOSEST APPROACH', .85, sm ? 10 : 11], [caT + ' UTC', .6, 10], [nice(G.dCA) + ' km · ' + (G.dCA / LD).toFixed(2) + ' LD', .6, 10]], caQ[0], caQ[1], { gap: 12, lh: 13, order: ['ne', 'se', 'nw', 'sw'], force: true });
+    if (nq) { const dh = (T - G.tCA) / 36e5, rng = Math.hypot(nr[0], nr[1], nr[2]);
+      label([[it.name, 1, sm ? 13 : 14, 500], ['T' + (dh < 0 ? '−' : '+') + Math.floor(Math.abs(dh)) + ' H ' + String(Math.round(Math.abs(dh) % 1 * 60)).padStart(2, '0') + ' M · ' + (rng / LD).toFixed(2) + ' LD', .6, sm ? 10 : 11]], nq[0], nq[1], { gap: 14, lh: 16, order: ['se', 'ne', 'sw', 'nw'], force: true }); }
+    else label([['T OUTSIDE ±3 DAY WINDOW', .5, 10]], caQ[0], caQ[1] + 40, { gap: 0, order: ['se', 'sw'] });
+    label([['MOON’S ORBIT', .5, 10]], ex + Math.cos(-2.4) * LD * s, ey + Math.sin(-2.4) * LD * s, { gap: 6, order: ['nw', 'sw', 'ne'] });
+    if (mq) label([['MOON', .45, 10]], mq[0], mq[1], { gap: 6 });
+    if (GEO * s > 14) label([['GEO', .35, 9]], ex + GEO * s * .71, ey - GEO * s * .71, { gap: 3, order: ['ne', 'se'] });
+    for (let h = -48; h <= 48; h += 24) { if (!h) continue; const r = interp(p.rock, p.t0, G.st, G.tCA + h * 36e5); if (!r) continue; const q = S(r); label([[(h > 0 ? '+' : '−') + Math.abs(h) + ' H', .4, 10]], q[0] + nx * 8, q[1] + ny * 8, { gap: 4, lh: 12, order: ['ne', 'se', 'nw', 'sw'] }); }
+    if (!sm) for (let r = unit; r <= Math.max(ldR * 1.5, 1.5); r += unit) { if (Math.abs(r - 1) < 1e-6) continue; label([[r + ' LD', .25, 10]], ex + Math.cos(-.62) * r * LD * s, ey + Math.sin(-.62) * r * LD * s, { gap: 3, lh: 12, order: ['ne'] }); }
+    if (!sm || detail) {
+      const rows = [['V REL', G.vCA.toFixed(2) + ' km/s'], ['MISS', nice(G.dCA) + ' km'], ['', (G.dCA / LD).toFixed(2) + ' LD · ' + (G.dCA / 149597870.7).toFixed(5) + ' AU'], ['TIME', caT + ' UTC']];
+      const y0 = H - barH() - 20 - rows.length * 14; rows.forEach(([k, v], n) => { text(k, 18, y0 + n * 14, .3, 10); text(v, 74, y0 + n * 14, .6, 10); });
+      text('SRC JPL HORIZONS · GEOCENTRIC · VIEW IN FLYBY PLANE', 18, y0 + rows.length * 14 + 2, .2, 9);
+    }
+  }
+
+  // ---------- cam 2: orbit, Sun-centred ----------
+  function drawScene(buf, it, o) {
+    const g = buf.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const pass = it ? getPass(it) : null, useMode = mode === 'pass' && !(pass && pass.none) ? 'pass' : 'orbit';
+    if (useMode === 'pass') return drawPass(g, it, o, pass);
+    const K = kit(g), { text, label, sm, boxes } = K;
+    K.header(it, subLine(it, o), 'CAM 2 · ORBIT · ECLIPTIC J2000 · HEIGHT ×' + ZX);
     if (!it || !o || o === 'loading' || o.error) {
       text(o && o.error ? 'NO SIGNAL FROM JPL · ' + String(o.error).replace(/^JPL /i, '').toUpperCase() : 'ACQUIRING SIGNAL', W / 2, (H - barH()) / 2, .6, 12, 'center');
       return;
     }
-    const P = projector(o), sm = small;
+    const P = projector(o), D = detail;
     // dust: the numbered asteroids, positioned for the chosen date
     if (dust) {
       if (dustT !== T) { dustXYZ = dust.map(d => posAt(d, T)); dustT = T; }
       for (const p of dustXYZ) { const q = P(p); if (q[0] < 0 || q[1] < 0 || q[0] > W || q[1] > H) continue; g.fillStyle = q[2] > 1 ? (sm ? 'rgba(235,238,232,.32)' : 'rgba(235,238,232,.5)') : (sm ? 'rgba(235,238,232,.2)' : 'rgba(235,238,232,.3)'); g.fillRect(q[0], q[1], 1, 1); }
     }
     const ring = (r, col, dash) => { g.strokeStyle = col; g.setLineDash(dash || []); g.beginPath(); for (let k = 0; k <= 180; k++) { const a = k / 90 * Math.PI, q = P([r * Math.cos(a), r * Math.sin(a), 0]); k ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } g.stroke(); g.setLineDash([]); };
-    g.lineWidth = 1; for (const r of [1, 2, 3]) ring(r, ink(.05), [2, 5]);
+    g.lineWidth = 1; if (D) for (const r of [1, 2, 3]) ring(r, ink(.05), [2, 5]);
     const path = (b, flat, col, lw) => { g.strokeStyle = col; g.lineWidth = lw; g.beginPath(); for (let k = 0; k <= 360; k++) { const p = pt(b, k / 180 * Math.PI); if (flat) p[2] = 0; const q = P(p); k ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } g.stroke(); };
-    for (const p of PLANETS) if (p !== EARTH) path(p, false, ink(.12), 1);
+    if (D) for (const p of PLANETS) if (p !== EARTH) path(p, false, ink(.12), 1);
     path(EARTH, false, ink(.5), 2.2);
     path(o, true, ink(.06), 1);
-    for (let k = 0; k < 360; k += 30) { const p = pt(o, k / 180 * Math.PI), a = P(p), b = P([p[0], p[1], 0]); g.strokeStyle = ink(.2); g.lineWidth = 1; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.fillStyle = ink(.3); g.fillRect(b[0] - 1, b[1] - 1, 2, 2); }
+    if (D) for (let k = 0; k < 360; k += 30) { const p = pt(o, k / 180 * Math.PI), a = P(p), b = P([p[0], p[1], 0]); g.strokeStyle = ink(.2); g.lineWidth = 1; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.fillStyle = ink(.3); g.fillRect(b[0] - 1, b[1] - 1, 2, 2); }
     g.lineWidth = 1.6; for (let k = 0; k < 360; k++) { const p = pt(o, k / 180 * Math.PI), a = P(p), b = P(pt(o, (k + 1) / 180 * Math.PI)); g.strokeStyle = p[2] >= 0 ? ink(.9) : ink(.35); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
     // bodies and the main labels, in priority order
     const Sp = P([0, 0, 0]); g.fillStyle = ink(1); g.beginPath(); g.arc(Sp[0], Sp[1], 4.5, 0, 7); g.fill();
@@ -129,24 +211,24 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
     if (Math.hypot(a[0] - e[0], a[1] - e[1]) > 60) label([['RANGE ' + dist.toFixed(3) + ' AU', .75, sm ? 10 : 11], [(dist * AU_KM / 1e6).toFixed(1) + 'M km', .45, 10]], mx, my, { gap: 8, lh: 13, order: mx < Sp[0] ? ['nw', 'sw', 'ne', 'se'] : ['ne', 'se', 'nw', 'sw'] });
     // closest approach marker for this week's objects
     if (it.approachEpoch) { const c = P(posAt(o, it.approachEpoch)); g.strokeStyle = ink(.7); g.beginPath(); g.arc(c[0], c[1], 7, 0, 7); g.stroke(); label([['CLOSEST · ' + fmtDate(it.approachEpoch).toUpperCase(), .6, 10]], c[0], c[1], { gap: 9, lh: 13, order: ['se', 'sw', 'ne', 'nw'] }); }
-    text('SOL', Sp[0] + 9, Sp[1] - 8, .45, 10); boxes.push({ x: Sp[0] + 6, y: Sp[1] - 20, w: 28, h: 14 });
+    text('SUN', Sp[0] + 9, Sp[1] - 8, .45, 10); boxes.push({ x: Sp[0] + 6, y: Sp[1] - 20, w: 28, h: 14 });
     // nodes, perihelion, aphelion
     let asc = null, dsc = null; for (let k = 0; k < 720; k++) { const z1 = pt(o, k / 360 * Math.PI)[2], z2 = pt(o, (k + 1) / 360 * Math.PI)[2]; if (z1 < 0 && z2 >= 0) asc = pt(o, k / 360 * Math.PI); if (z1 >= 0 && z2 < 0) dsc = pt(o, k / 360 * Math.PI); }
-    if (asc && dsc) {
+    if (D && asc && dsc) {
       const A1 = P(asc), D1 = P(dsc); g.strokeStyle = ink(.16); g.setLineDash([1, 4]); g.beginPath(); g.moveTo(A1[0], A1[1]); g.lineTo(D1[0], D1[1]); g.stroke(); g.setLineDash([]);
       for (const [q, l] of [[A1, 'ASC NODE'], [D1, 'DESC NODE']]) {
         g.strokeStyle = ink(.55); g.beginPath(); g.moveTo(q[0] - 4, q[1]); g.lineTo(q[0], q[1] - 4); g.lineTo(q[0] + 4, q[1]); g.lineTo(q[0], q[1] + 4); g.closePath(); g.stroke();
         if (!sm) label(l === 'ASC NODE' ? [[l, .4, 10], ['i ' + o.i.toFixed(2) + '°', .6, 10]] : [[l, .4, 10]], q[0], q[1], { gap: 8, lh: 13, order: q[0] < Sp[0] ? ['sw', 'nw', 'se', 'ne'] : ['se', 'ne', 'sw', 'nw'] });
       }
     }
-    for (const [E, l] of [[0, 'q ' + (o.q ?? o.a * (1 - o.e)).toFixed(3) + ' AU · PERIHELION'], [Math.PI, 'Q ' + (o.ad ?? o.a * (1 + o.e)).toFixed(2) + ' AU · APHELION']]) {
+    if (D) for (const [E, l] of [[0, 'q ' + (o.q ?? o.a * (1 - o.e)).toFixed(3) + ' AU · PERIHELION'], [Math.PI, 'Q ' + (o.ad ?? o.a * (1 + o.e)).toFixed(2) + ' AU · APHELION']]) {
       const q = P(pt(o, E)); g.strokeStyle = ink(.6); g.beginPath(); g.moveTo(q[0] - 5, q[1]); g.lineTo(q[0] + 5, q[1]); g.moveTo(q[0], q[1] - 5); g.lineTo(q[0], q[1] + 5); g.stroke();
       if (!sm) label([[l, .4, 10]], q[0], q[1], { gap: 8, lh: 13 });
     }
-    for (const p of PLANETS) if (p !== EARTH) { const q = P(posAt(p, T)); if (q[0] < 0 || q[0] > W || q[1] < 0 || q[1] > H) continue; g.fillStyle = ink(.5); g.beginPath(); g.arc(q[0], q[1], 2.3, 0, 7); g.fill(); label([[p.name.toUpperCase(), .3, 10]], q[0], q[1], { gap: 6, lh: 12 }); }
-    if (!sm) for (const r of [2, 3]) { const q = P([r * Math.cos(-.75), r * Math.sin(-.75), 0]); label([[r + ' AU', .25, 10]], q[0], q[1], { gap: 4, lh: 12, order: ['se', 'ne'] }); }
+    for (const p of PLANETS) if (p !== EARTH) { const q = P(posAt(p, T)); if (q[0] < 0 || q[0] > W || q[1] < 0 || q[1] > H) continue; g.fillStyle = ink(D ? .5 : .35); g.beginPath(); g.arc(q[0], q[1], 2.3, 0, 7); g.fill(); label([[p.name.toUpperCase(), D ? .3 : .22, 10]], q[0], q[1], { gap: 6, lh: 12 }); }
+    if (D && !sm) for (const r of [2, 3]) { const q = P([r * Math.cos(-.75), r * Math.sin(-.75), 0]); label([[r + ' AU', .25, 10]], q[0], q[1], { gap: 4, lh: 12, order: ['se', 'ne'] }); }
     // frame furniture on larger panes
-    if (!sm) {
+    if (D && !sm) {
       g.strokeStyle = ink(.18); g.lineWidth = 1;
       for (let x = 60; x < W - 40; x += 20) { const L = x % 100 ? 4 : 9; g.beginPath(); g.moveTo(x, 64); g.lineTo(x, 64 + L); g.stroke(); }
       g.strokeStyle = ink(.45); for (const [x, y, sx, sy] of [[12, 62, 1, 1], [W - 12, 62, -1, 1]]) { g.beginPath(); g.moveTo(x, y + sy * 14); g.lineTo(x, y); g.lineTo(x + sx * 14, y); g.stroke(); }
@@ -196,10 +278,11 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
   // ---------- loop ----------
   function tick(now) {
     raf = 0;
-    const it = getItem(), o = it ? getOrbit(it) : null, ready = it && o && o !== 'loading' && !o.error, key = it ? it.id + (ready ? '' : ':wait') : '';
+    const it = getItem(), o = it ? getOrbit(it) : null, ps = it ? getPass(it) : null, usePass = mode === 'pass' && !(ps && ps.none),
+      ready = usePass ? ps && ps !== 'loading' && !ps.error : o && o !== 'loading' && !o.error, key = it ? it.id + '|' + (usePass ? 'pass' : 'orbit') + (ready ? '' : ':wait') : '';
     if (dirty) {
       // on navigation, hold the old picture briefly while the new orbit loads, so the cut goes straight from one to the other
-      if (!ready && it && cur.id && !cur.id.endsWith(':wait') && cur.id !== it.id) {
+      if (!ready && it && cur.id && !cur.id.endsWith(':wait') && cur.id.split('|')[0] !== it.id) {
         if (!waitSince) { waitSince = now; setTimeout(invalidate, 950); }
         if (now - waitSince < 900) { if (fx) raf = requestAnimationFrame(tick); return; }
       }
@@ -253,6 +336,8 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
 
   return {
     invalidate, resetView, zoomAt,
+    setMode(m) { mode = m; invalidate(); }, getMode: () => mode,
+    setDetail(d) { detail = d; invalidate(); }, getDetail: () => detail,
     setTime(ms) { T = ms; invalidate(); }, getTime: () => T,
     center: () => [W / 2, (H - barH()) / 2],
     flareNow: () => { fx = { kind: 'flare', t0: performance.now() }; if (!raf) raf = requestAnimationFrame(tick); },

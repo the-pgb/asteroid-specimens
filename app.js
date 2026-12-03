@@ -122,11 +122,16 @@ const endDrag = () => { dragging = false; };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
 // ---------- orbit pane ----------
-const orbits = new Map();
+const orbits = new Map(), retries = new Map();
 async function loadOrbit(it) {
-  if (orbits.has(it.id)) return; orbits.set(it.id, 'loading'); orbit.invalidate();
+  const had = orbits.get(it.id); if (had && !had.error) return; orbits.set(it.id, 'loading'); orbit.invalidate();
   try { const r = await fetch('/api/orbit?id=' + encodeURIComponent(it.id)); const j = await r.json(); if (!r.ok || !j.orbit) throw new Error(j.error || 'No orbit'); orbits.set(it.id, j.orbit); }
-  catch (e) { orbits.set(it.id, { error: e.message || 'Could not load orbit' }); }
+  catch (e) {
+    orbits.set(it.id, { error: e.message || 'Could not load orbit' });
+    // try again a couple of times while this rock is still on screen
+    const n = (retries.get(it.id) || 0) + 1; retries.set(it.id, n);
+    if (n <= 2) setTimeout(() => { if (current() && current().id === it.id) loadOrbit(it); }, 2500 * n);
+  }
   if (current() && current().id === it.id) { orbit.resetView(); render(); }
 }
 const orPane = $('orbit');

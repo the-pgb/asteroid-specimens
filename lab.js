@@ -102,7 +102,7 @@ const prints = {
   async load(onPart) {
     const wk = await getJSON('/api/today'), items = [...wk.items].sort((a, b) => a.missKm - b.missKm).slice(0, 24), orbits = new Map(); let i = 0;
     const worker = async () => { while (i < items.length) { const it = items[i++]; try { orbits.set(it.id, (await getJSON('/api/orbit?id=' + it.id)).orbit); } catch { orbits.set(it.id, null); } onPart && onPart({ items, orbits }); } };
-    await Promise.all(Array.from({ length: 6 }, worker)); return { items, orbits };
+    await Promise.all(Array.from({ length: 2 }, worker)); return { items, orbits };
   },
   draw(cv, d) {
     const { g, W, H } = setup(cv), cols = W > 520 ? 6 : 4, rowsN = Math.ceil(d.items.length / cols), cw = (W - 32) / cols, ch = Math.min(cw * 1.15, (H - 40) / rowsN);

@@ -92,7 +92,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, fmtD
     text(iso(T), W - 18, 30, .85, small ? 12 : 13, 'right', 500); boxes.push({ x: W - 120, y: 12, w: 112, h: 24 });
     if (!small) { text('ECLIPTIC J2000 · HEIGHT ×' + ZX, W - 18, 49, .3, 10, 'right'); boxes.push({ x: W - 230, y: 38, w: 222, h: 16 }); }
     if (!it || !o || o === 'loading' || o.error) {
-      text(o && o.error ? 'NO SIGNAL · ' + String(o.error).toUpperCase() : 'ACQUIRING SIGNAL', W / 2, (H - barH()) / 2, .6, 12, 'center');
+      text(o && o.error ? 'NO SIGNAL FROM JPL · ' + String(o.error).replace(/^JPL /i, '').toUpperCase() : 'ACQUIRING SIGNAL', W / 2, (H - barH()) / 2, .6, 12, 'center');
       return;
     }
     const P = projector(o), sm = small;

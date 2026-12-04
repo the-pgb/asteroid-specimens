@@ -77,8 +77,20 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
       const inside = b => b.x >= 4 && b.y >= 4 && b.x + b.w <= W - 4 && b.y + b.h <= H - barH();
       const at = c => { const x = c[1] === 'e' ? px + gap : px - gap - w, y = c[0] === 'n' ? py - gap - h : py + gap; return { x, y, b: { x: x - 2, y: y - 2, w: w + 4, h: h + 4 } }; };
       let pick = cand.map(at).find(p => fits(p.b));
+      // nothing free next to the point: move the label out along a leader line
+      if (!pick && (opts.lead || opts.force)) {
+        const r0 = opts.r0 ?? 7;
+        outer: for (const r of [34, 56, 82, 112, 146]) for (const deg of [-40, -140, 40, 140, -90, 90, -15, -165, 15, 165]) {
+          const a = deg * Math.PI / 180, ax = px + Math.cos(a) * r, ay = py + Math.sin(a) * r, right = Math.cos(a) >= 0;
+          const x = right ? ax + 12 : ax - 12 - w, y = ay - h / 2, b = { x: x - 2, y: y - 2, w: w + 4, h: h + 4 };
+          const clear = [.35, .55, .75, .95].every(f => { const qx = px + Math.cos(a) * r * f, qy = py + Math.sin(a) * r * f; return !boxes.some(q => qx > q.x && qx < q.x + q.w && qy > q.y && qy < q.y + q.h); });
+          if (clear && fits(b)) { pick = { x, y, b, lead: [px + Math.cos(a) * r0, py + Math.sin(a) * r0, ax, ay, right ? ax + 8 : ax - 8] }; break outer; }
+        }
+      }
       if (!pick && opts.force) pick = cand.map(at).find(p => inside(p.b)) || at(cand[0]);
       if (!pick) return false;
+      if (pick.lead) { const [x0, y0, ax, ay, x2] = pick.lead; g.strokeStyle = ink(.5); g.lineWidth = 1; g.beginPath(); g.moveTo(x0, y0); g.lineTo(ax, ay); g.lineTo(x2, ay); g.stroke(); g.fillStyle = ink(.6); g.fillRect(x0 - 1, y0 - 1, 2, 2);
+        for (let f = .2; f <= 1; f += .2) boxes.push({ x: x0 + (ax - x0) * f - 3, y: y0 + (ay - y0) * f - 3, w: 6, h: 6 }); }
       boxes.push(pick.b); lines.forEach((l, k) => text(l[0], pick.x, pick.y + lh * (k + .8), l[1], l[2] || 11, 'left', l[3] || 400)); return true;
     };
     const header = (it, sub, right2) => {
@@ -204,13 +216,13 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     g.strokeStyle = ink(.32); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(e[0], e[1]); g.lineTo(a[0], a[1]); g.stroke(); g.setLineDash([]);
     for (const q of [e, a]) { g.beginPath(); g.moveTo(q[0] - Math.sin(ang) * 5, q[1] + Math.cos(ang) * 5); g.lineTo(q[0] + Math.sin(ang) * 5, q[1] - Math.cos(ang) * 5); g.stroke(); }
     boxes.push({ x: e[0] - 24, y: e[1] - 14, w: 48, h: 28 }, { x: a[0] - 8, y: a[1] - 8, w: 16, h: 16 }, { x: Sp[0] - 6, y: Sp[1] - 6, w: 12, h: 12 });
-    label([['Earth', 1, sm ? 13 : 14, 500], ['you are here', .55, sm ? 11 : 12]], e[0], e[1], { gap: 16, lh: 16, order: ['ne', 'nw', 'se', 'sw'], force: true });
+    label([['Earth', 1, sm ? 13 : 14, 500], ['you are here', .55, sm ? 11 : 12]], e[0], e[1], { gap: 16, lh: 16, order: ['ne', 'nw', 'se', 'sw'], force: true, r0: 24 });
     const zkm = Math.abs(A0[2] * AU_KM / 1e6);
     label([[it.name, 1, sm ? 13 : 14, 500], [(A0[2] >= 0 ? 'above' : 'below') + ' Earth’s plane' + (sm ? '' : ' · ' + (A0[2] >= 0 ? '+' : '−') + zkm.toFixed(2) + 'M km'), .5, sm ? 10 : 11]], a[0], a[1], { gap: 11, lh: 16, force: true });
     const mx = (e[0] + a[0]) / 2, my = (e[1] + a[1]) / 2;
-    if (Math.hypot(a[0] - e[0], a[1] - e[1]) > 60) label([['RANGE ' + dist.toFixed(3) + ' AU', .75, sm ? 10 : 11], [(dist * AU_KM / 1e6).toFixed(1) + 'M km', .45, 10]], mx, my, { gap: 8, lh: 13, order: mx < Sp[0] ? ['nw', 'sw', 'ne', 'se'] : ['ne', 'se', 'nw', 'sw'] });
+    if (Math.hypot(a[0] - e[0], a[1] - e[1]) > 60) label([['RANGE ' + dist.toFixed(3) + ' AU', .75, sm ? 10 : 11], [(dist * AU_KM / 1e6).toFixed(1) + 'M km', .45, 10]], mx, my, { gap: 8, lh: 13, order: mx < Sp[0] ? ['nw', 'sw', 'ne', 'se'] : ['ne', 'se', 'nw', 'sw'], lead: true });
     // closest approach marker for this week's objects
-    if (it.approachEpoch) { const c = P(posAt(o, it.approachEpoch)); g.strokeStyle = ink(.7); g.beginPath(); g.arc(c[0], c[1], 7, 0, 7); g.stroke(); label([['CLOSEST · ' + fmtDate(it.approachEpoch).toUpperCase(), .6, 10]], c[0], c[1], { gap: 9, lh: 13, order: ['se', 'sw', 'ne', 'nw'] }); }
+    if (it.approachEpoch) { const c = P(posAt(o, it.approachEpoch)); g.strokeStyle = ink(.7); g.beginPath(); g.arc(c[0], c[1], 7, 0, 7); g.stroke(); label([['CLOSEST · ' + fmtDate(it.approachEpoch).toUpperCase(), .6, 10]], c[0], c[1], { gap: 9, lh: 13, order: ['se', 'sw', 'ne', 'nw'], lead: true }); }
     text('SUN', Sp[0] + 9, Sp[1] - 8, .45, 10); boxes.push({ x: Sp[0] + 6, y: Sp[1] - 20, w: 28, h: 14 });
     // nodes, perihelion, aphelion
     let asc = null, dsc = null; for (let k = 0; k < 720; k++) { const z1 = pt(o, k / 360 * Math.PI)[2], z2 = pt(o, (k + 1) / 360 * Math.PI)[2]; if (z1 < 0 && z2 >= 0) asc = pt(o, k / 360 * Math.PI); if (z1 >= 0 && z2 < 0) dsc = pt(o, k / 360 * Math.PI); }

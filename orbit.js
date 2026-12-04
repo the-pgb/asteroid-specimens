@@ -27,7 +27,7 @@ const FONT = '"IBM Plex Mono", ui-monospace, monospace';
 const ink = a => `rgba(236,240,234,${Math.min(1, a * 1.3 + .1).toFixed(3)})`;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 
-export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getPass, fmtDate }) {
+export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getPass, fmtDate, onTime }) {
   const M = canvas.getContext('2d');
   let W = 0, H = 0, dpr = 1, T = Date.now();
   const view = { z: 1, x: 0, y: 0 };
@@ -38,6 +38,9 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
   const mid = document.createElement('canvas'), midG = mid.getContext('2d');
   const tmp = document.createElement('canvas'), tmpG = tmp.getContext('2d');
   let dust = null, dustT = null, dustXYZ = null, dirty = true, fx = null, raf = 0, waitSince = 0, mode = 'pass', detail = false;
+  // intro sequence: a few seconds of the orbit, a cut, then the pass drawing in to closest approach
+  let seq = null, seqFor = null, lastItem = null, quiet = false, reveal = true;
+  const em = () => seq ? seq.mode : mode;
 
   fetch('/api/lab/dust').then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !Array.isArray(j.items)) return;
@@ -154,15 +157,15 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     const caQ = S(interp(p.rock, p.t0, G.st, G.tCA)), dir = [pts[Math.min(pts.length - 1, 1)][0] - pts[0][0], pts[Math.min(pts.length - 1, 1)][1] - pts[0][1]], dl = Math.hypot(...dir) || 1, nx = -dir[1] / dl, ny = dir[0] / dl;
     for (let h = -72; h <= 72; h += 6) { const r = interp(p.rock, p.t0, G.st, G.tCA + h * 36e5); if (!r) continue; const q = S(r), L = h % 24 ? 3 : 7; g.strokeStyle = ink(h % 24 ? .35 : .7); g.lineWidth = 1; g.beginPath(); g.moveTo(q[0] - nx * L, q[1] - ny * L); g.lineTo(q[0] + nx * L, q[1] + ny * L); g.stroke(); }
     // closest approach
-    g.strokeStyle = ink(.45); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(ex, ey); g.lineTo(caQ[0], caQ[1]); g.stroke(); g.setLineDash([]);
-    g.strokeStyle = ink(.9); g.beginPath(); g.arc(caQ[0], caQ[1], 7, 0, 7); g.stroke(); K.boxes.push({ x: caQ[0] - 8, y: caQ[1] - 8, w: 16, h: 16 });
+    if (reveal) { g.strokeStyle = ink(.45); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(ex, ey); g.lineTo(caQ[0], caQ[1]); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = ink(.9); g.beginPath(); g.arc(caQ[0], caQ[1], 7, 0, 7); g.stroke(); K.boxes.push({ x: caQ[0] - 8, y: caQ[1] - 8, w: 16, h: 16 }); }
     // rock at the chosen time
     const nr = interp(p.rock, p.t0, G.st, T); let nq = null;
     if (nr) { nq = S(nr); g.fillStyle = ink(1); g.beginPath(); g.arc(nq[0], nq[1], 4, 0, 7); g.fill(); g.strokeStyle = ink(.9); g.beginPath(); g.arc(nq[0], nq[1], 10, 0, 7); g.stroke(); K.boxes.push({ x: nq[0] - 11, y: nq[1] - 11, w: 22, h: 22 }); }
     // labels in priority order
     label([['Earth', 1, sm ? 13 : 14, 500]], ex, ey, { gap: 14, order: ['sw', 'nw', 'se', 'ne'], force: true });
     const caT = new Date(G.tCA).toISOString().slice(0, 16).replace('T', ' ');
-    label([['CLOSEST APPROACH', .85, sm ? 10 : 11], [caT + ' UTC', .6, 10], [nice(G.dCA) + ' km · ' + (G.dCA / LD).toFixed(2) + ' LD', .6, 10]], caQ[0], caQ[1], { gap: 12, lh: 13, order: ['ne', 'se', 'nw', 'sw'], force: true });
+    if (reveal) label([['CLOSEST APPROACH', .85, sm ? 10 : 11], [caT + ' UTC', .6, 10], [nice(G.dCA) + ' km · ' + (G.dCA / LD).toFixed(2) + ' LD', .6, 10]], caQ[0], caQ[1], { gap: 12, lh: 13, order: ['ne', 'se', 'nw', 'sw'], force: true });
     if (nq) { const dh = (T - G.tCA) / 36e5, rng = Math.hypot(nr[0], nr[1], nr[2]);
       label([[it.name, 1, sm ? 13 : 14, 500], ['T' + (dh < 0 ? '−' : '+') + Math.floor(Math.abs(dh)) + ' H ' + String(Math.round(Math.abs(dh) % 1 * 60)).padStart(2, '0') + ' M · ' + (rng / LD).toFixed(2) + ' LD', .6, sm ? 10 : 11]], nq[0], nq[1], { gap: 14, lh: 16, order: ['se', 'ne', 'sw', 'nw'], force: true }); }
     else label([['T OUTSIDE ±3 DAY WINDOW', .5, 10]], caQ[0], caQ[1] + 40, { gap: 0, order: ['se', 'sw'] });
@@ -171,7 +174,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     if (GEO * s > 14) label([['GEO', .35, 9]], ex + GEO * s * .71, ey - GEO * s * .71, { gap: 3, order: ['ne', 'se'] });
     for (let h = -48; h <= 48; h += 24) { if (!h) continue; const r = interp(p.rock, p.t0, G.st, G.tCA + h * 36e5); if (!r) continue; const q = S(r); label([[(h > 0 ? '+' : '−') + Math.abs(h) + ' H', .4, 10]], q[0] + nx * 8, q[1] + ny * 8, { gap: 4, lh: 12, order: ['ne', 'se', 'nw', 'sw'] }); }
     if (!sm) for (let r = unit; r <= Math.max(ldR * 1.5, 1.5); r += unit) { if (Math.abs(r - 1) < 1e-6) continue; label([[r + ' LD', .25, 10]], ex + Math.cos(-.62) * r * LD * s, ey + Math.sin(-.62) * r * LD * s, { gap: 3, lh: 12, order: ['ne'] }); }
-    if (!sm || detail) {
+    if ((!sm || detail) && reveal) {
       const rows = [['V REL', G.vCA.toFixed(2) + ' km/s'], ['MISS', nice(G.dCA) + ' km'], ['', (G.dCA / LD).toFixed(2) + ' LD · ' + (G.dCA / 149597870.7).toFixed(5) + ' AU'], ['TIME', caT + ' UTC']];
       const y0 = H - barH() - 20 - rows.length * 14; rows.forEach(([k, v], n) => { text(k, 18, y0 + n * 14, .3, 10); text(v, 74, y0 + n * 14, .6, 10); });
       text('SRC JPL HORIZONS · GEOCENTRIC · VIEW IN FLYBY PLANE', 18, y0 + rows.length * 14 + 2, .2, 9);
@@ -181,9 +184,9 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
   // ---------- cam 2: orbit, Sun-centred ----------
   function drawScene(buf, it, o) {
     const g = buf.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const pass = it ? getPass(it) : null, useMode = mode === 'pass' && !(pass && pass.none) ? 'pass' : 'orbit';
+    const pass = it ? getPass(it) : null, useMode = em() === 'pass' && !(pass && pass.none) ? 'pass' : 'orbit';
     if (useMode === 'pass') return drawPass(g, it, o, pass);
-    const K = kit(g), { text, label, sm, boxes } = K;
+    const K = kit(g), { text, sm, boxes } = K; const label = quiet ? () => false : K.label;
     K.header(it, subLine(it, o), 'CAM 2 · ORBIT · ECLIPTIC J2000 · HEIGHT ×' + ZX);
     if (!it || !o || o === 'loading' || o.error) {
       text(o && o.error ? 'NO SIGNAL FROM JPL · ' + String(o.error).replace(/^JPL /i, '').toUpperCase() : 'ACQUIRING SIGNAL', W / 2, (H - barH()) / 2, .6, 12, 'center');
@@ -192,7 +195,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     const P = projector(o), D = detail;
     // dust: the numbered asteroids, positioned for the chosen date
     if (dust) {
-      if (dustT !== T) { dustXYZ = dust.map(d => posAt(d, T)); dustT = T; }
+      if (dustT === null || Math.abs(dustT - T) > 864e5) { dustXYZ = dust.map(d => posAt(d, T)); dustT = T; }
       for (const p of dustXYZ) { const q = P(p); if (q[0] < 0 || q[1] < 0 || q[0] > W || q[1] > H) continue; g.fillStyle = q[2] > 1 ? (sm ? 'rgba(235,238,232,.32)' : 'rgba(235,238,232,.5)') : (sm ? 'rgba(235,238,232,.2)' : 'rgba(235,238,232,.3)'); g.fillRect(q[0], q[1], 1, 1); }
     }
     const ring = (r, col, dash) => { g.strokeStyle = col; g.setLineDash(dash || []); g.beginPath(); for (let k = 0; k <= 180; k++) { const a = k / 90 * Math.PI, q = P([r * Math.cos(a), r * Math.sin(a), 0]); k ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } g.stroke(); g.setLineDash([]); };
@@ -216,6 +219,14 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     g.strokeStyle = ink(.32); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(e[0], e[1]); g.lineTo(a[0], a[1]); g.stroke(); g.setLineDash([]);
     for (const q of [e, a]) { g.beginPath(); g.moveTo(q[0] - Math.sin(ang) * 5, q[1] + Math.cos(ang) * 5); g.lineTo(q[0] + Math.sin(ang) * 5, q[1] - Math.cos(ang) * 5); g.stroke(); }
     boxes.push({ x: e[0] - 24, y: e[1] - 14, w: 48, h: 28 }, { x: a[0] - 8, y: a[1] - 8, w: 16, h: 16 }, { x: Sp[0] - 6, y: Sp[1] - 6, w: 12, h: 12 });
+    if (quiet && seq) {
+      const b = 110 - 70 * (seq.k || 0), c = 14, x0 = e[0] - b, y0 = e[1] - b * .7, x1 = e[0] + b, y1 = e[1] + b * .7;
+      g.strokeStyle = ink(.75); g.lineWidth = 1; g.beginPath();
+      for (const [x, y, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) { g.moveTo(x, y + sy * c); g.lineTo(x, y); g.lineTo(x + sx * c, y); }
+      g.stroke();
+      text('CLOSE APPROACH · ' + new Date(seq.tCA).toISOString().slice(0, 10), x0, y1 + 16, .7, 10);
+      text('CAM 1', x1, y0 - 7, .5, 10, 'right');
+    }
     label([['Earth', 1, sm ? 13 : 14, 500], ['you are here', .55, sm ? 11 : 12]], e[0], e[1], { gap: 16, lh: 16, order: ['ne', 'nw', 'se', 'sw'], force: true, r0: 24 });
     const zkm = Math.abs(A0[2] * AU_KM / 1e6);
     label([[it.name, 1, sm ? 13 : 14, 500], [(A0[2] >= 0 ? 'above' : 'below') + ' Earth’s plane' + (sm ? '' : ' · ' + (A0[2] >= 0 ? '+' : '−') + zkm.toFixed(2) + 'M km'), .5, sm ? 10 : 11]], a[0], a[1], { gap: 11, lh: 16, force: true });
@@ -290,7 +301,32 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
   // ---------- loop ----------
   function tick(now) {
     raf = 0;
-    const it = getItem(), o = it ? getOrbit(it) : null, ps = it ? getPass(it) : null, usePass = mode === 'pass' && !(ps && ps.none),
+    const it = getItem(), o = it ? getOrbit(it) : null, ps = it ? getPass(it) : null;
+    if (it && it.id !== lastItem) { lastItem = it.id; seq = null; seqFor = null; quiet = false; reveal = true; }
+    const oR = o && o !== 'loading' && !o.error && o.a, pR = ps && ps !== 'loading' && !ps.error && !ps.none && ps.t;
+    if (!seq && !reduce && it && seqFor !== it.id && oR && pR) {
+      seqFor = it.id; view.z = 1; view.x = 0; view.y = 0;
+      const P0 = projector(o), E = P0(posAt(EARTH, ps.t)), f0 = frameOf(o);
+      seq = { t0: now, tCA: ps.t, mode: 'orbit', dx: E[0] - f0.cx, dy: E[1] - f0.cy, k: 0 };
+    }
+    if (seq) {
+      const dt = (now - seq.t0) / 1000, P1 = 2.6, P2 = 1.6;
+      if (dt < P1) {
+        const k = dt / P1, e = 1 - Math.pow(1 - k, 3), c = ease((k - .2) / .8), z = 1 + 2.6 * c;
+        seq.mode = 'orbit'; seq.k = k; quiet = true; reveal = true; T = seq.tCA - 40 * DAY * (1 - e);
+        view.z = z; view.x = -seq.dx * z * c; view.y = -seq.dy * z * c;
+      } else if (dt < P1 + P2) {
+        const k = (dt - P1) / P2, e = 1 - Math.pow(1 - k, 2);
+        if (seq.mode !== 'pass') { view.z = 1; view.x = 0; view.y = 0; }
+        seq.mode = 'pass'; quiet = false; reveal = false; T = seq.tCA - 30 * 36e5 * (1 - e);
+      } else {
+        T = seq.tCA; seq = null; quiet = false; reveal = true; mode = 'pass';
+        if (onTime) onTime(T);
+        if (!fx) fx = { kind: 'flare', t0: now };
+      }
+      dirty = true;
+    }
+    const usePass = em() === 'pass' && !(ps && ps.none),
       ready = usePass ? ps && ps !== 'loading' && !ps.error : o && o !== 'loading' && !o.error, key = it ? it.id + '|' + (usePass ? 'pass' : 'orbit') + (ready ? '' : ':wait') : '';
     if (dirty) {
       // on navigation, hold the old picture briefly while the new orbit loads, so the cut goes straight from one to the other
@@ -318,7 +354,10 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
       }
       if (fx) raf = requestAnimationFrame(tick);
     } else composite();
+    if (seq && !raf) raf = requestAnimationFrame(tick);
   }
+  const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+  function skip() { if (!seq) return; T = seq.tCA; seq = null; quiet = false; reveal = true; mode = 'pass'; view.z = 1; view.x = 0; view.y = 0; if (onTime) onTime(T); invalidate(); }
   function invalidate() { dirty = true; if (!raf) raf = requestAnimationFrame(tick); }
   function flare() {
     if (!reduce && !fx && !document.hidden && W) { fx = { kind: 'flare', t0: performance.now() }; if (!raf) raf = requestAnimationFrame(tick); }
@@ -332,8 +371,8 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     view.x += (sx - cx) * (1 - k); view.y += (sy - cy) * (1 - k); view.z = nz; invalidate();
   }
   const ptrs = new Map(); let pinch = null;
-  canvas.addEventListener('wheel', e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; } });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); skip(); const r = canvas.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  canvas.addEventListener('pointerdown', e => { skip(); canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; } });
   canvas.addEventListener('pointermove', e => {
     if (!ptrs.has(e.pointerId)) return; const p0 = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
     if (ptrs.size === 2 && pinch) { const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), r = canvas.getBoundingClientRect(); zoomAt(d / pinch.d, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top); pinch.d = d; return; }
@@ -348,9 +387,11 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
 
   return {
     invalidate, resetView, zoomAt,
-    setMode(m) { mode = m; invalidate(); }, getMode: () => mode,
+    setMode(m) { skip(); mode = m; invalidate(); }, getMode: () => mode,
+    replay() { seq = null; seqFor = null; quiet = false; reveal = true; invalidate(); },
+    skip,
     setDetail(d) { detail = d; invalidate(); }, getDetail: () => detail,
-    setTime(ms) { T = ms; invalidate(); }, getTime: () => T,
+    setTime(ms) { if (seq) { seq = null; quiet = false; reveal = true; mode = 'pass'; view.z = 1; view.x = 0; view.y = 0; } T = ms; invalidate(); }, getTime: () => T,
     center: () => [W / 2, (H - barH()) / 2],
     flareNow: () => { fx = { kind: 'flare', t0: performance.now() }; if (!raf) raf = requestAnimationFrame(tick); },
   };

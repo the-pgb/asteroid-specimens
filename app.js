@@ -142,7 +142,7 @@ async function loadOrbit(it) {
   if (current() && current().id === it.id) { orbit.resetView(); render(); }
 }
 const orPane = $('orbit');
-const orbit = createOrbit({ pane: orPane, canvas: $('orbitCv'), bar: orPane.querySelector('.bar'), reduce, getItem: () => current(), getOrbit: it => orbits.get(it.id), getPass: it => passes.get(it.id), fmtDate });
+const orbit = createOrbit({ pane: orPane, canvas: $('orbitCv'), bar: orPane.querySelector('.bar'), reduce, getItem: () => current(), getOrbit: it => orbits.get(it.id), getPass: it => passes.get(it.id), fmtDate, onTime: ms => { const d = Math.round((ms - base) / 864e5); if (d > +slider.max) slider.max = d + 30; slider.value = d; } });
 function setCam(m) { orbit.setMode(m); $('camPass').classList.toggle('on', m === 'pass'); $('camOrbit').classList.toggle('on', m === 'orbit'); $('camPass').setAttribute('aria-pressed', m === 'pass'); $('camOrbit').setAttribute('aria-pressed', m === 'orbit'); }
 $('camPass').addEventListener('click', () => setCam('pass'));
 $('camOrbit').addEventListener('click', () => setCam('orbit'));
@@ -159,7 +159,7 @@ const playB = $('play');
 function setPlay(v) { playing = v; playB.textContent = v ? 'Pause' : 'Play'; }
 playB.addEventListener('click', () => setPlay(!playing));
 $('today').addEventListener('click', () => setTime(Date.now()));
-$('closest').addEventListener('click', () => { const it = current(), p = it && passes.get(it.id); if (it && it.approachEpoch) setTime(it.approachEpoch); else if (p && p.t) setTime(p.t); });
+$('closest').addEventListener('click', () => { const it = current(), p = it && passes.get(it.id); setPlay(false); if (p && p.t && !p.none && !reduce) { orbit.replay(); } else if (it && it.approachEpoch) setTime(it.approachEpoch); else if (p && p.t) setTime(p.t); });
 $('zin').addEventListener('click', () => zoomAt(1.5, ...orbit.center()));
 $('zout').addEventListener('click', () => zoomAt(1 / 1.5, ...orbit.center()));
 $('fit').addEventListener('click', () => { resetView(); drawOrbit(); });

@@ -9,10 +9,16 @@ const D2R = Math.PI / 180;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- data ----------
-const state = { tab: 'week', sort: 'date', week: null, notable: null, idx: 0, err: {} };
+const state = { tab: 'week', sort: 'date', week: null, notable: null, idx: 0, err: {}, fetched: {} };
 const fmtInt = n => n == null ? null : Math.round(n).toLocaleString('en-GB');
 const fmt1 = (n, d = 1) => n == null ? null : (+n).toLocaleString('en-GB', { maximumFractionDigits: d, minimumFractionDigits: d });
 const fmtDate = ms => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const fmtFetched = iso => {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(+d)) return '';
+  const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
+  return `Fetched ${fmtDate(d)}, ${hm} UTC. `;
+};
 function typeFor(it) { const s = fnv(it.id); if (it.diameterKm != null && it.diameterKm >= 100) return 'cratered'; if (s % 13 === 0) return 'chalk'; return ['fractured', 'cratered', 'rubble', 'pebble'][s % 4]; }
 function list() {
   if (state.tab === 'notable') return state.notable || [];
@@ -27,7 +33,7 @@ async function load(tab) {
   try {
     const r = await fetch(tab === 'week' ? '/api/today' : '/api/notable'); const j = await r.json();
     if (!r.ok || !Array.isArray(j.items)) throw new Error(j.error || 'Bad response');
-    state[tab] = j.items; state.err[tab] = null;
+    state[tab] = j.items; state.fetched[tab] = j.fetched; state.err[tab] = null;
   } catch (e) { state.err[tab] = e.message || 'Could not load data'; }
   render();
 }
@@ -67,7 +73,7 @@ function render() {
   if (state.tab === 'week') ctrls.append(seg([['date', 'Soonest'], ['closest', 'Closest'], ['largest', 'Largest'], ['fastest', 'Fastest']], state.sort, k => { state.sort = k; state.idx = 0; render(); }));
   const nav = el('div', 'row'); nav.append(btn('‹', () => go(-1), 'b sq'), btn('›', () => go(1), 'b sq'), el('span', 'count', items.length ? (state.idx + 1) + ' / ' + items.length : ''));
   ctrls.append(nav);
-  const note = el('div', 'note'); note.append('Data: ', link('https://api.nasa.gov/', 'NASA NeoWs'), ', ', link('https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html', 'JPL SBDB'), ', ', link('https://ssd.jpl.nasa.gov/horizons/', 'JPL Horizons'), '. Shapes are generated. Pass tracks are from Horizons; the orbit view is a simplified two-body path.');
+  const note = el('div', 'note'); note.append(fmtFetched(state.fetched[state.tab]), 'Data: ', link('https://api.nasa.gov/', 'NASA NeoWs'), ', ', link('https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html', 'JPL SBDB'), ', ', link('https://ssd.jpl.nasa.gov/horizons/', 'JPL Horizons'), '. Shapes are generated. Pass tracks are from Horizons; the orbit view is a simplified two-body path.');
   info.replaceChildren(head, body, ctrls, note);
   $('spLabel').textContent = it ? TYPES[typeFor(it)].label : '';
   if (it && it.id !== shownId) { shownId = it.id; showRock(it); loadOrbit(it); loadPass(it); resetView(); if (it.approachEpoch) setTime(it.approachEpoch); }

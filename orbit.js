@@ -39,7 +39,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
   const tmp = document.createElement('canvas'), tmpG = tmp.getContext('2d');
   let dust = null, dustT = null, dustXYZ = null, dirty = true, fx = null, raf = 0, waitSince = 0, mode = 'pass', detail = false;
   // intro sequence: a few seconds of the orbit, a cut, then the pass drawing in to closest approach
-  let seq = null, seqFor = null, lastItem = null, quiet = false, reveal = true;
+  let seq = null, seqFor = null, lastItem = null, quiet = false, reveal = true, nextFx = null;
   const em = () => seq ? seq.mode : mode;
 
   fetch('/api/lab/dust').then(r => r.ok ? r.json() : null).then(j => {
@@ -186,7 +186,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     const g = buf.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const pass = it ? getPass(it) : null, useMode = em() === 'pass' && !(pass && pass.none) ? 'pass' : 'orbit';
     if (useMode === 'pass') return drawPass(g, it, o, pass);
-    const K = kit(g), { text, sm, boxes } = K; const label = quiet ? () => false : K.label;
+    const K = kit(g), { text, sm, boxes } = K; const label = quiet ? (l, ...a) => l[0][0] === 'Earth' ? K.label(l, ...a) : false : K.label;
     K.header(it, subLine(it, o), 'CAM 2 · ORBIT · ECLIPTIC J2000 · HEIGHT ×' + ZX);
     if (!it || !o || o === 'loading' || o.error) {
       text(o && o.error ? 'NO SIGNAL FROM JPL · ' + String(o.error).replace(/^JPL /i, '').toUpperCase() : 'ACQUIRING SIGNAL', W / 2, (H - barH()) / 2, .6, 12, 'center');
@@ -219,14 +219,6 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     g.strokeStyle = ink(.32); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(e[0], e[1]); g.lineTo(a[0], a[1]); g.stroke(); g.setLineDash([]);
     for (const q of [e, a]) { g.beginPath(); g.moveTo(q[0] - Math.sin(ang) * 5, q[1] + Math.cos(ang) * 5); g.lineTo(q[0] + Math.sin(ang) * 5, q[1] - Math.cos(ang) * 5); g.stroke(); }
     boxes.push({ x: e[0] - 24, y: e[1] - 14, w: 48, h: 28 }, { x: a[0] - 8, y: a[1] - 8, w: 16, h: 16 }, { x: Sp[0] - 6, y: Sp[1] - 6, w: 12, h: 12 });
-    if (quiet && seq) {
-      const b = 110 - 70 * (seq.k || 0), c = 14, x0 = e[0] - b, y0 = e[1] - b * .7, x1 = e[0] + b, y1 = e[1] + b * .7;
-      g.strokeStyle = ink(.75); g.lineWidth = 1; g.beginPath();
-      for (const [x, y, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) { g.moveTo(x, y + sy * c); g.lineTo(x, y); g.lineTo(x + sx * c, y); }
-      g.stroke();
-      text('CLOSE APPROACH · ' + new Date(seq.tCA).toISOString().slice(0, 10), x0, y1 + 16, .7, 10);
-      text('CAM 1', x1, y0 - 7, .5, 10, 'right');
-    }
     label([['Earth', 1, sm ? 13 : 14, 500], ['you are here', .55, sm ? 11 : 12]], e[0], e[1], { gap: 16, lh: 16, order: ['ne', 'nw', 'se', 'sw'], force: true, r0: 24 });
     const zkm = Math.abs(A0[2] * AU_KM / 1e6);
     label([[it.name, 1, sm ? 13 : 14, 500], [(A0[2] >= 0 ? 'above' : 'below') + ' Earth’s plane' + (sm ? '' : ' · ' + (A0[2] >= 0 ? '+' : '−') + zkm.toFixed(2) + 'M km'), .5, sm ? 10 : 11]], a[0], a[1], { gap: 11, lh: 16, force: true });
@@ -287,6 +279,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     if (q.ghost) { M.globalAlpha = q.ghost; M.drawImage(prev.c, (q.gdx || 0) * dpr, 0); }
     if (q.exp) { M.globalAlpha = q.exp; M.drawImage(small, 0, 0, Wd, Hd); M.drawImage(small, 0, 0, Wd, Hd); M.globalAlpha = q.exp * .6; M.drawImage(sc, 0, 0);
       M.globalCompositeOperation = 'screen'; M.globalAlpha = 1; M.fillStyle = `rgba(210,215,210,${(q.exp * .3).toFixed(3)})`; M.fillRect(0, 0, Wd, Hd); }
+    if (q.fade != null && q.fade < 1) { const k = 1 - q.fade; M.globalCompositeOperation = 'source-over'; M.globalAlpha = k; M.fillStyle = '#101210'; M.fillRect(0, 0, Wd, Hd); M.globalCompositeOperation = 'lighter'; M.drawImage(prev.c, 0, 0); }
     M.globalCompositeOperation = 'source-over'; M.globalAlpha = 1;
     // horizontal tears during a flare
     if (f > .3) { seed = q.seed || 7; for (let k = 0; k < Math.round(2 + 5 * f); k++) { const y = rnd() * Hd, h = (4 + rnd() * 26) * dpr * f, dx = (rnd() - .5) * 50 * dpr * f; M.drawImage(canvas, 0, y, Wd, h, dx, y, Wd, h); } }
@@ -306,23 +299,19 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
     const oR = o && o !== 'loading' && !o.error && o.a, pR = ps && ps !== 'loading' && !ps.error && !ps.none && ps.t;
     if (!seq && !reduce && it && seqFor !== it.id && oR && pR) {
       seqFor = it.id; view.z = 1; view.x = 0; view.y = 0;
-      const P0 = projector(o), E = P0(posAt(EARTH, ps.t)), f0 = frameOf(o);
-      seq = { t0: now, tCA: ps.t, mode: 'orbit', dx: E[0] - f0.cx, dy: E[1] - f0.cy, k: 0 };
+      seq = { t0: now, tCA: ps.t, mode: 'orbit' }; if (cur.id != null && !reduce) nextFx = { d: .6 };
     }
     if (seq) {
-      const dt = (now - seq.t0) / 1000, P1 = 2.6, P2 = 1.6;
+      // orbit glides in for a few seconds, dissolves to the pass, the track draws in, then the result dissolves in
+      const dt = (now - seq.t0) / 1000, P1 = 4, P2 = 3.4;
       if (dt < P1) {
-        const k = dt / P1, e = 1 - Math.pow(1 - k, 3), c = ease((k - .2) / .8), z = 1 + 2.6 * c;
-        seq.mode = 'orbit'; seq.k = k; quiet = true; reveal = true; T = seq.tCA - 40 * DAY * (1 - e);
-        view.z = z; view.x = -seq.dx * z * c; view.y = -seq.dy * z * c;
+        seq.mode = 'orbit'; quiet = true; reveal = true; T = seq.tCA - 60 * DAY * (1 - ease(dt / P1));
       } else if (dt < P1 + P2) {
-        const k = (dt - P1) / P2, e = 1 - Math.pow(1 - k, 2);
-        if (seq.mode !== 'pass') { view.z = 1; view.x = 0; view.y = 0; }
-        seq.mode = 'pass'; quiet = false; reveal = false; T = seq.tCA - 30 * 36e5 * (1 - e);
+        if (seq.mode !== 'pass') nextFx = { d: .9 };
+        const k = (dt - P1) / P2; seq.mode = 'pass'; quiet = false; reveal = false; T = seq.tCA - 36 * 36e5 * (1 - ease(k));
       } else {
-        T = seq.tCA; seq = null; quiet = false; reveal = true; mode = 'pass';
+        T = seq.tCA; seq = null; quiet = false; reveal = true; mode = 'pass'; nextFx = { d: .8 };
         if (onTime) onTime(T);
-        if (!fx) fx = { kind: 'flare', t0: now };
       }
       dirty = true;
     }
@@ -335,7 +324,8 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
         if (now - waitSince < 900) { if (fx) raf = requestAnimationFrame(tick); return; }
       }
       waitSince = 0;
-      if (key !== cur.id && cur.id != null && ready && !reduce && !fx) { [cur, prev] = [prev, cur]; fx = { kind: 'cut', t0: now }; }
+      if (nextFx && cur.id != null) { [cur, prev] = [prev, cur]; fx = { kind: 'fade', t0: now, d: nextFx.d }; nextFx = null; }
+      else if (key !== cur.id && cur.id != null && ready && !reduce && !fx && !seq) { [cur, prev] = [prev, cur]; fx = { kind: 'cut', t0: now }; }
       drawScene(cur, it, o); cur.id = key; cur.v++; cur.tints = {}; dirty = false;
     }
     if (fx) {
@@ -349,6 +339,8 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
             sy: fr === 0 ? 1.09 : fr === 1 ? .965 : fr === 2 ? 1.02 : 1 + .01 * Math.exp(-dt / .1) * Math.sin(dt * 70),
             dy: fr === 0 ? -18 : fr === 1 ? 9 : fr === 2 ? -3 : 0, wob: 6 * Math.exp(-dt / .12) });
         }
+      } else if (fx.kind === 'fade') {
+        if (dt > fx.d) { fx = null; composite(); } else composite({ fade: ease(dt / fx.d) });
       } else {
         const d = .45; if (dt > d) { fx = null; composite(); } else composite({ flare: Math.pow(Math.sin(Math.PI * dt / d), 1.5) * .85, seed: Math.round(dt * 25) + 11 });
       }
@@ -360,7 +352,7 @@ export function createOrbit({ pane, canvas, bar, reduce, getItem, getOrbit, getP
   function skip() { if (!seq) return; T = seq.tCA; seq = null; quiet = false; reveal = true; mode = 'pass'; view.z = 1; view.x = 0; view.y = 0; if (onTime) onTime(T); invalidate(); }
   function invalidate() { dirty = true; if (!raf) raf = requestAnimationFrame(tick); }
   function flare() {
-    if (!reduce && !fx && !document.hidden && W) { fx = { kind: 'flare', t0: performance.now() }; if (!raf) raf = requestAnimationFrame(tick); }
+    if (!reduce && !fx && !seq && !document.hidden && W) { fx = { kind: 'flare', t0: performance.now() }; if (!raf) raf = requestAnimationFrame(tick); }
     setTimeout(flare, 20000 + Math.random() * 20000);
   }
   setTimeout(flare, 12000);
